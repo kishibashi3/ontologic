@@ -16,6 +16,7 @@
 | 機能を新しく使い始めるときの本書・層 1 の改訂の提起 | @planner |
 | 実装の担当 | ラベル `impl:<席>` の席（例: @ontologic-coder） |
 | レビュー | @reviewer |
+| PR を伴わない close の確認（`docs/norms/github.md` 第 3.1 節の「著者以外の者」） | 起票者、または @planner |
 | merge | ラベル `merge:planner` の PR は @planner、`merge:kishibashi3` の PR は kishibashi3 |
 
 板の `owner` 欄には、席の handle（`@ontologic-coder` 等）か `kishibashi3` を書く。
