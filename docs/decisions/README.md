@@ -49,6 +49,8 @@
 | [0004](0004-free-plan-only.md) | GitHub の機能を無料プランの範囲に限る | 採用 |
 | [0005](0005-rust-style-by-tools.md) | Rust のコードの作法を rustfmt と clippy に持たせる | 採用 |
 | [0006](0006-design-principles-and-promotion.md) | 設計の原則を規範に置き、決定の記録から昇格させる | 採用 |
+| [0007](0007-require-pr-to-main.md) | main への変更に PR を必須にする | 採用 |
+| [0008](0008-approval-by-comment.md) | 承認をコメントで数え、必須の承認レビュー・CODEOWNERS を使わない | 採用 |
 
 ---
 

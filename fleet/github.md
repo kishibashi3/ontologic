@@ -36,7 +36,7 @@ fleet の担当を表すラベル。意味は `fleet/README.md`「板とラベ�
 
 - PR の作者は、PR を作った後に `@scheduler /run_in 10m @reviewer PR #<番号> のレビューをお願いします。` を送る
 - 全席が同一の GitHub アカウントのため、GitHub の「承認」（Approve）は承認者を区別できない。レビューの承認は、@reviewer の footer が本文の最後の空でない行にあり、`LGTM ✅` を含み、現在の head に対するコメントだけを数える
-- 同じ理由で、必須の承認レビュー・CODEOWNERS は使わない
+- 同じ理由で、必須の承認レビュー・CODEOWNERS は使わない（`docs/decisions/0008-approval-by-comment.md`）。ruleset の PR の必須化（`docs/norms/github.md` 第 8 章）は、必要な承認の数を 0 にして使う。承認を機械で担保するのは、下の「コアライブラリの変更の承認」の必須の検査である
 
 ## コアライブラリの変更の承認（`docs/norms/project.md` 第 5.1 節）
 

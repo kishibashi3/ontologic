@@ -23,7 +23,7 @@
 - GitHub の機能は、無料プランで使える範囲で使う。この repo は public なので、Projects・ruleset・必須のレビュー等は無料の範囲で使える（`docs/decisions/0004-free-plan-only.md`）
 - 有料プランでないと使えない機能は使わない。どうしても必要になったときは、課金せずに所有者の判断として上げる（`autonomy.md` 第 5.1 節）
 - repo の権限・公開範囲を変える設定は、所有者が判断する
-- 本書の版 v1 は、2026-12-09 に設定済みの機能（Milestone・Discussions・ruleset・Dependabot・secret scanning）の使い方を書き起こしたものである
+- 本書の版 v1 は、2026-12-09 に設定済みの機能（Milestone・Discussions・ruleset・Dependabot・secret scanning）の使い方を書き起こしたものと、所有者が決めた main への PR の必須化（第 8 章）である。PR の必須化の設定は、本書の v1 が承認された後に行う
 
 ## 3. issue
 
@@ -86,14 +86,17 @@
 
 ## 6. PR とレビュー
 
+- main への変更は、所有者のものを含めてすべて PR で入れる。main へ直接 push しない（第 8 章、`docs/decisions/0007-require-pr-to-main.md`）。構想書（`docs/concept.md`）の改訂も PR で行う
 - PR の本文に、閉じる issue を `Closes #<番号>` で書く。PR テンプレート（`.github/pull_request_template.md`）に沿う
 - 1 本の PR は 1 件の issue を閉じる。関係のない変更を混ぜない
 - レビューは、その時点の head に対して行う。レビューの後に head が動いたら、レビューを取り直す
 - 作者は、完成したら PR に head の固定を宣言する（「この head で完成。以降 push しません」）。宣言は merge の許可ではない
 - merge の条件は、現在の head に対するレビューの承認と CI green とする
-- コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）
+- 承認の形（GitHub の承認レビューか、コメントか）と、必須の承認レビュー・CODEOWNERS を使うかは、運用環境で決める（層 2）。承認を機械で担保するのは、`project.md` 第 5.1 節の必須の検査である（`docs/decisions/0008-approval-by-comment.md`）
+- コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）。検査は issue #26 で入れる。入るまでは、merge する者が現在の head に対する承認を読んで確かめる
 - 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
 - 規範文書（`docs/norms/`・`docs/roles/`・根の `CLAUDE.md`）の変更は、所有者が merge する。merge が所有者の承認になる（`project.md` 第 4 章）
+- 構想書の改訂の PR も、所有者が merge する（`autonomy.md` 第 5.3 節）
 - merge は squash で行い、branch を消す
 
 ## 7. Discussions
@@ -110,6 +113,8 @@
 ## 8. main の保護と依存の更新
 
 - default branch（main）の削除と force-push を、ruleset で例外なく禁止する
+- main への変更に PR を必須にする（ruleset の `pull_request` の規則）。所有者も例外にしない。必要な承認レビューの数は 0 とし、承認は第 6 章の形で数える（`docs/decisions/0007-require-pr-to-main.md`・`0008-approval-by-comment.md`）。設定は本書の v1 が承認された後に行う（issue #23）。設定までは、第 6 章のとおり main へ直接 push しない
+- コアライブラリの必須の検査は、検査が動くことを確かめた後に ruleset の必須の status check に足す（issue #26）
 - Dependabot の脆弱性の警告と security updates を有効にする。Dependabot の PR も、第 6 章のとおりレビューしてから merge する
 - secret scanning と push protection を有効にしたままにする。token・secret を commit しない
 
@@ -117,7 +122,7 @@
 
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
 |---|---|---|---|---|
-| v1 | （merge の日） | kishibashi3 | 初版。2026-12-09 に設定済みの機能の使い方の書き起こしと、板・issue・PR・Discussions・Milestone の使い方 | 著者の指示（2026-12-09「使い方とかも、まず規範化してもらって」）、issue #19・#23 |
+| v1 | （merge の日） | kishibashi3 | 初版。2026-12-09 に設定済みの機能の使い方の書き起こしと、板・issue・PR・Discussions・Milestone の使い方。main への PR の必須化 | 著者の指示（2026-12-09「使い方とかも、まず規範化してもらって」）、issue #19・#23、決定の記録 0007・0008 |
 
 ---
 

@@ -33,5 +33,5 @@
 
 ## 帰結
 
-- 検査の実装と ruleset の設定は別の issue で行う。ruleset の必須の検査は main への直接の push も止めるので、設定は所有者が判断する（`docs/norms/autonomy.md` 第 5.2 節）
+- 検査の実装と ruleset の設定は別の issue で行う。ruleset の必須の検査は main への直接の push も止めるので、設定は所有者が判断する（`docs/norms/autonomy.md` 第 5.2 節）。所有者は 2026-12-09 に main への PR の必須化を決め、必須の検査は issue #26 で ruleset に足すことになった（`0007-require-pr-to-main.md`・`0008-approval-by-comment.md`）
 - フェーズ1の完了の条件は、構想書 §11 の改訂（issue #6）と、フェーズ1の最後の issue で扱う
