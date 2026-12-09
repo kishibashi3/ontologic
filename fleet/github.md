@@ -6,7 +6,7 @@
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/norms/github.md` v1、`fleet/README.md` v1 |
+| 準拠先 | `docs/norms/github.md` v2、`fleet/README.md` v1 |
 
 ## 担当の割り当て
 
@@ -16,7 +16,7 @@
 | 機能を新しく使い始めるときの本書・層 1 の改訂の提起 | @planner |
 | 実装の担当 | ラベル `impl:<席>` の席（例: @ontologic-coder） |
 | レビュー | @reviewer |
-| PR を伴わない close の確認（`docs/norms/github.md` 第 3.1 節の「著者以外の者」） | 起票者、または @planner |
+| PR を伴わない close の確認と、not planned の同意（`docs/norms/github.md` 第 3.1 節）。作った者以外の、起票者または板の管理者。候補が作った者と同じ者しかいないときは kishibashi3 に上げる | 起票者は、issue 本文の最後の footer の席。板の管理者は @planner |
 | merge | ラベル `merge:planner` の PR は @planner、`merge:kishibashi3` の PR は kishibashi3 |
 
 板の `owner` 欄には、席の handle（`@ontologic-coder` 等）か `kishibashi3` を書く。
