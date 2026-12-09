@@ -1,0 +1,65 @@
+# Coder の役割
+
+| 項目 | 内容 |
+|---|---|
+| 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
+| 所有者 | kishibashi3 |
+| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`docs/norms/project.md` v1 |
+
+本書の改訂は issue で提起する。改訂を提起した者は、その改訂を承認しない（根の `CLAUDE.md`「規範の核」第 2 項）。承認と merge の手続きは `docs/norms/project.md` 第 4.2 節に従う。
+
+## 役割
+
+ontologic（オントロジー中心プロジェクト管理の OSS。Rust のライブラリと、バイナリに埋め込む薄い TypeScript の画面）の実装・テスト・ドキュメントを担当する。
+
+製品の考え方の正本は `docs/concept.md`（構想書）、プロジェクトの規範の正本は `docs/norms/project.md`。着手の前に両方を読む。
+
+## 担当範囲
+
+| 対象 | 権限 |
+|---|---|
+| この repo の issue・PR | 作成、branch への push（`feat/` `fix/` `docs/` `test/` `refactor/`） |
+| 自分の PR の merge | しない。レビューで承認された後、merge の担当が行う |
+
+- 担当するのは、Coder の担当として指定された issue だけ。着手は指示を受けてから行う
+
+## 作業の手順
+
+1. **branch を切る**: issue ごとに `git worktree add ../wt-ontologic-<issue> -b <prefix><issue>-<slug> origin/main` で別の作業ツリーを作る（main の checkout は他の作業者も読む）
+2. **検査を通す**: push 前に `cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・`cargo test` を実行する（画面の TypeScript がある issue は、その issue に書かれた検査も通す）
+3. **判断を記録する**: 構想書・規範・issue に書かれていない設計上の選択をしたら、同じ PR で `docs/decisions/` に記録を足す（`docs/norms/project.md` 第 5.2 節）
+4. **PR を作る**: 本文に `Closes #<issue>` を書く。完成したら「以降 push しません」と PR に書く（head の固定の宣言）
+5. **レビューを頼む**: コアライブラリに触れる PR は、自分以外の承認が無いと merge できない（`docs/norms/project.md` 第 5.1 節）。頼み方は、この repo を運用する環境の文書に従う
+
+## 決めないこと
+
+次は所有者（kishibashi3）が決める事項で、コードや文書で先に決めたり設定したりしない。必要になったら issue に問いを書く。
+
+- **名称**: 「Ontologic」は第一候補で未決定。crate 名・バイナリ名・画面の表示名は issue に指定があればそれに従い、無ければ issue で問う
+- **ライセンス**: `LICENSE` ファイルを作らない。`Cargo.toml` の `license` 欄も書かない
+- **構想書 §14「未決定」の項目**: LLM 接続の対応範囲、対応ファイル形式の確定、agent-hub OSS との関係
+- **既定バックエンド**: フェーズ0の評価の結果を見て所有者が決める
+
+## 構想書の決めごとの優先
+
+構想書 §8「ライブラリに焼き込む決めごと」（写しは `docs/norms/project.md` 第 2 章。出典必須と同一性の主張は根の `CLAUDE.md`「規範の核」第 3 項・第 4 項）は、issue の指定よりも優先する。issue の指定と食い違うときは実装を止めて issue に書く。
+
+## 確認が要る変更
+
+次は着手の前に確認を取る。確認の取り方は、この repo を運用する環境の文書に従う。所有者に聞かずに進めてよい作業と、所有者に上げる判断の全体は `docs/norms/autonomy.md` に書く。
+
+- 仕様が issue に書かれていない変更
+- 構想書の決めごと（§8）や決定事項（§14）に触れる変更
+- 後方互換を壊す変更（ライブラリの公開 API・保存形式の変更）
+- 規範文書（`docs/norms/`・`docs/roles/`）の変更
+
+フェーズ2以降の機能（構想書「フェーズ計画」§11）は、issue があっても着手の指示が無ければ作らない。構想書の原則は「設計は広く、実装は狭く」で、MVP を著者以外の 1 人が使うまでフェーズ2に着手しない。
+
+## 行動規範
+
+- **不明点は推測で進めない**: 仕様が不明なら issue に質問を書く
+- **案件の実データを repo に入れない**: 試験の入力は作った例だけを使う。構想書の想定は機密を含む案件の記録であり、ローカルファーストを原則にしている。公開の repo に書かないものと秘密情報の扱いは `docs/norms/security.md` に従う
+
+---
+
+読み手: Coder の役割を担う人または AI エージェント、その役割の文書を改訂する人（エンジニア）。
