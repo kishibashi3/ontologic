@@ -1,0 +1,120 @@
+# GitHub の使い方
+
+版: v1（草案。所有者がこの文書を main に入れる merge で承認した時点で v1 とする）
+
+この repo の開発の進め方のうち、GitHub の機能の使い方を定める。どの運用環境で開発しても付いていく部分だけを書く（層 1）。特定の運用環境の担当者・連絡の手段は層 2 に書く。
+
+## 1. 規範文書が持つもの
+
+| 項目 | 内容 |
+|---|---|
+| 目的 | 計画・作業・レビュー・決定を GitHub の上に残し、誰が見ても同じ状態が読めるようにする |
+| ルール | 本書の第 2 章〜第 8 章 |
+| 実行者 | この repo に issue・PR・Discussions を書く人と AI エージェント |
+| 所有者 | kishibashi3 |
+| 観測 | この repo の issue・PR・Discussions・Projects の板 |
+| 見直しの契機 | GitHub の機能を新しく使い始めるとき、やめるとき。本書に従って困った事例が issue に記録されたとき |
+| 準拠先 | `project.md` v1 |
+
+## 2. 機能を使い始める順序
+
+- GitHub の機能を新しく使い始めるときは、**先に本書に使い方を書き、その改訂が承認されてから設定する**。設定を先にしない
+- 使わなくなった機能は、設定を外すのと同じ PR で本書から消す
+- 有料の機能と、repo の権限・公開範囲を変える設定は、所有者が判断する
+- 本書の版 v1 は、2026-12-09 に設定済みの機能（Milestone・Discussions・ruleset・Dependabot・secret scanning）の使い方を書き起こしたものである
+
+## 3. issue
+
+- 1 件の issue は、1 本の PR で閉じる大きさにする。1 本で閉じない作業は、親の issue の下に sub-issue として分ける
+- 起票は issue forms（`.github/ISSUE_TEMPLATE/`）で行う。目的と完了の定義は必ず書く
+- 先に閉じる issue があるときは、本文の「前提」に書いたうえで、issue の依存関係（blocked by）に登録する。前後関係の正本は依存関係で、板の欄や本文の文章ではない
+- 所有者の決定が要る前提は issue ではないので、依存関係に入れない。本文の「前提」に書き、板の `asking` 欄に問いを一文で書く
+- 担当（assignee）とラベルの付け方は運用環境で決める（層 2）
+- 設計の提案と規範の改訂の提案は、issue ではなく Discussions に書く（第 7 章）。採用が決まったら、作業を issue にする
+
+## 4. Milestone とフェーズ
+
+- 構想書「フェーズ計画」（§11）のフェーズを、Milestone で表す
+
+| Milestone | フェーズ |
+|---|---|
+| `フェーズ0 構想・検証` | フェーズ0 |
+| `フェーズ1 MVP` | フェーズ1 |
+
+- issue は、起票した時点でいずれかの Milestone に入れる
+- フェーズを表すのは Milestone だけとする。板の欄やラベルでフェーズを重ねて表さない
+- 次のフェーズの Milestone と issue は、前のフェーズの終了条件（構想書「フェーズ計画」§11）を満たすまで作らない
+
+## 5. Projects の板
+
+計画と issue の状態は、GitHub Projects の板「ontologic」（公開）で管理する。
+
+### Status
+
+| Status | 意味 |
+|---|---|
+| `Waiting` | 別の issue か、他の人の決定を待っている |
+| `Needs kishibashi3` | 所有者の答えが要る。問いを `asking` に書く |
+| `Ready` | 前提がそろい、着手できる |
+| `In progress` | 担当が作業している |
+| `In review` | PR がレビューを待っている |
+| `Done` | 閉じた |
+
+### 欄
+
+| 欄 | 中身 |
+|---|---|
+| `owner` | 次に手を動かす人 |
+| `asking` | `Needs kishibashi3` の行だけ。問いを一文で |
+| `confidence` | 予測の確からしさ。`Solid`（固い）・`Likely`（見込み）・`Uncertain`（揺れる） |
+| `tokens` | 予測のトークン量。`<100k`・`100k-1M`・`1M-10M` |
+| `blocked` | 着手した後に止まっている行だけ。止めているもの |
+
+### 自動化
+
+組み込みの workflow を使う。
+
+| workflow | 動き |
+|---|---|
+| 自動追加 | この repo の issue と PR を板に加える |
+| close・merge | issue が close されたら、PR が merge されたら `Done` にする |
+| 自動 archive | `Done` の行を一定期間の後に板の表から外す |
+
+自動化で動かない Status（`Waiting`・`Needs kishibashi3`・`Ready`・`In progress`・`In review`）は、板の管理者が動かす。板の管理者は運用環境で決める（層 2）。
+
+## 6. PR とレビュー
+
+- PR の本文に、閉じる issue を `Closes #<番号>` で書く。PR テンプレート（`.github/pull_request_template.md`）に沿う
+- 1 本の PR は 1 件の issue を閉じる。関係のない変更を混ぜない
+- レビューは、その時点の head に対して行う。レビューの後に head が動いたら、レビューを取り直す
+- 作者は、完成したら PR に head の固定を宣言する（「この head で完成。以降 push しません」）。宣言は merge の許可ではない
+- merge の条件は、現在の head に対するレビューの承認と CI green とする
+- 規範文書（`docs/norms/`・`docs/roles/`・根の `CLAUDE.md`）の変更は、所有者が merge する。merge が所有者の承認になる（`project.md` 第 4 章）
+- merge は squash で行い、branch を消す
+
+## 7. Discussions
+
+| 用途 | 置き場所 |
+|---|---|
+| 設計の提案（構想書の改訂の提案を含む） | Discussions |
+| 規範の改訂の提案 | Discussions。採用が決まったら PR で改訂する |
+| 作業（実装・設計・調査） | issue |
+| 決定の記録 | 構想書「決定事項と未決定事項」（§14）か規範文書。Discussions を決定の正本にしない |
+
+カテゴリは既定の `Ideas` を使う。カテゴリを分けるときは、先に本書を改訂する（第 2 章）。
+
+## 8. main の保護と依存の更新
+
+- default branch（main）の削除と force-push を、ruleset で例外なく禁止する
+- Dependabot の脆弱性の警告と security updates を有効にする。Dependabot の PR も、第 6 章のとおりレビューしてから merge する
+- secret scanning と push protection を有効にしたままにする。token・secret を commit しない
+
+## 改訂の記録
+
+| 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
+|---|---|---|---|---|
+| v1 | （merge の日） | kishibashi3 | 初版。2026-12-09 に設定済みの機能の使い方の書き起こしと、板・issue・PR・Discussions・Milestone の使い方 | 著者の指示（2026-12-09「使い方とかも、まず規範化してもらって」）、issue #19・#23 |
+
+---
+
+読み手: この repo に issue・PR を書く人、板を管理する人（エンジニア）。

@@ -15,6 +15,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 | ファイル | 中身 |
 |---|---|
 | `README.md`（本書） | fleet 全体の運用: 確認（L1）の上げ先、板とラベル、レビューと merge の手順 |
+| [`github.md`](github.md) | `docs/norms/github.md` の fleet での割り当て: 板の管理者、ラベル、レビューの依頼と承認の判定、使わない機能 |
 | [`ontologic-coder.md`](ontologic-coder.md) | `docs/roles/coder.md` の役割を fleet で担う席 @ontologic-coder の運用 |
 
 ## 権限の段階
@@ -27,8 +28,8 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 
 ## 板とラベル
 
-- 計画と issue の状態は GitHub Projects の板「ontologic」（公開）で管理する。板の管理は @planner
-- issue どうしの前後関係は、板の欄ではなく issue の依存関係（blocked by）で持つ
+- 板・issue・Milestone の使い方は `docs/norms/github.md`、fleet での割り当ては `fleet/github.md` に書く。板の管理は @planner
+- フェーズは Milestone で表す。ラベル `phase:0`・`phase:1` は使わない
 - ラベル
 
 | ラベル | 意味 |
@@ -38,7 +39,6 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 | `merge:planner` | revert で戻せる PR。@planner が merge する |
 | `merge:kishibashi3` | kishibashi3 が merge するか判断する PR。規範文書（`docs/norms/`・`docs/roles/`・`fleet/`・根の `CLAUDE.md`）の変更はここに入れる。merge が所有者の承認になる |
 | `status:wait` | 別の issue か他の人の決定を待っている |
-| `phase:0`・`phase:1` | 構想書「フェーズ計画」（§11）のフェーズ |
 
 ## レビューと merge
 

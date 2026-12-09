@@ -19,6 +19,7 @@
 | ファイル | 中身 |
 |---|---|
 | [`project.md`](project.md) | プロジェクトの規範。構想書 §8「ライブラリに焼き込む決めごと」、語彙の変更の手続き、規範の改訂の手続き |
+| [`github.md`](github.md) | GitHub の使い方。機能を使い始める順序（先に規範、後に設定）、issue、Milestone とフェーズ、Projects の板、PR とレビュー、Discussions、main の保護 |
 | [`../roles/coder.md`](../roles/coder.md) | Coder（実装の担当）の役割の定義 |
 
 製品の考え方の正本は [`../concept.md`](../concept.md)（構想書）である。規範と構想書が食い違うときは、構想書の決定事項（§14）を正とし、規範の改訂を issue で提起する。
