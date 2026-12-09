@@ -52,6 +52,7 @@
 | [0007](0007-require-pr-to-main.md) | main への変更に PR を必須にする | 採用 |
 | [0008](0008-approval-by-comment.md) | 承認をコメントで数え、必須の承認レビュー・CODEOWNERS を使わない | 採用 |
 | [0009](0009-norm-revision-record-and-tags.md) | 規範の改訂の記録を「改訂の記録」の表に置き、承認の merge の直後に版の tag を打つ | 採用 |
+| [0010](0010-norm-core-separated.md) | 所有者だけが変える条項を規範の核（`core.md`）に分け、緩める改訂の判定に頼らない | 採用 |
 
 ---
 

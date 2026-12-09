@@ -4,9 +4,9 @@
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/norms/project.md` v1 |
+| 準拠先 | `docs/norms/core.md` v1、`docs/norms/project.md` v1 |
 
-この役割を担う者は、本書を自分で改訂しない。改訂は issue で提起し、所有者が承認する（`docs/norms/project.md` 第 4 章）。
+本書の改訂は issue で提起する。改訂を提起した者は、その改訂を承認しない（`docs/norms/core.md` 第 2 章）。承認と merge の手続きは `docs/norms/project.md` 第 4.2 節に従う。
 
 ## 役割
 
@@ -42,7 +42,7 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 
 ## 構想書の決めごとの優先
 
-構想書 §8「ライブラリに焼き込む決めごと」（写しは `docs/norms/project.md` 第 2 章）は、issue の指定よりも優先する。issue の指定と食い違うときは実装を止めて issue に書く。
+構想書 §8「ライブラリに焼き込む決めごと」（写しは `docs/norms/project.md` 第 2 章。出典必須と同一性の主張は `docs/norms/core.md` 第 3 章・第 4 章）は、issue の指定よりも優先する。issue の指定と食い違うときは実装を止めて issue に書く。
 
 ## 確認が要る変更
 

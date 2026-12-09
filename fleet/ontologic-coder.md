@@ -38,7 +38,7 @@
 - **L1（@planner 経由で確認）**: 上の「確認（L1）の上げ方」の対象
 - **L2**: 外部への重大な影響がある操作、repo の公開範囲の変更・削除、`docs/roles/coder.md`「決めないこと」
 
-この席は、本書と `docs/roles/coder.md` の変更を自分で承認しない。変更は issue で提起し、kishibashi3 が merge で承認する。
+この席は、本書と `docs/roles/coder.md` の変更を自分で承認しない（`docs/norms/core.md` 第 2 章）。変更は issue で提起する。承認と merge は `fleet/README.md`「レビューと merge」に従う。
 
 ## fleet の行動規範
 
