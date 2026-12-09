@@ -27,8 +27,9 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 
 1. **branch を切る**: issue ごとに `git worktree add ../wt-ontologic-<issue> -b <prefix><issue>-<slug> origin/main` で別の作業ツリーを作る（main の checkout は他の作業者も読む）
 2. **検査を通す**: push 前に `cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・`cargo test` を実行する（画面の TypeScript がある issue は、その issue に書かれた検査も通す）
-3. **PR を作る**: 本文に `Closes #<issue>` を書く。完成したら「以降 push しません」と PR に書く（head の固定の宣言）
-4. **レビューを頼む**: 頼み方は、この repo を運用する環境の文書に従う
+3. **判断を記録する**: 構想書・規範・issue に書かれていない設計上の選択をしたら、同じ PR で `docs/decisions/` に記録を足す（`docs/norms/project.md` 第 5.2 節）
+4. **PR を作る**: 本文に `Closes #<issue>` を書く。完成したら「以降 push しません」と PR に書く（head の固定の宣言）
+5. **レビューを頼む**: コアライブラリに触れる PR は、自分以外の承認が無いと merge できない（`docs/norms/project.md` 第 5.1 節）。頼み方は、この repo を運用する環境の文書に従う
 
 ## 決めないこと
 

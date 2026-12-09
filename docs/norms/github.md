@@ -89,6 +89,8 @@
 - レビューは、その時点の head に対して行う。レビューの後に head が動いたら、レビューを取り直す
 - 作者は、完成したら PR に head の固定を宣言する（「この head で完成。以降 push しません」）。宣言は merge の許可ではない
 - merge の条件は、現在の head に対するレビューの承認と CI green とする
+- コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）
+- 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
 - 規範文書（`docs/norms/`・`docs/roles/`・根の `CLAUDE.md`）の変更は、所有者が merge する。merge が所有者の承認になる（`project.md` 第 4 章）
 - merge は squash で行い、branch を消す
 
@@ -99,7 +101,7 @@
 | 設計の提案（構想書の改訂の提案を含む） | Discussions |
 | 規範の改訂の提案 | Discussions。採用が決まったら PR で改訂する |
 | 作業（実装・設計・調査） | issue |
-| 決定の記録 | 構想書「決定事項と未決定事項」（§14）か規範文書。Discussions を決定の正本にしない |
+| 決定の記録 | `docs/decisions/`（`project.md` 第 5.2 節）。所有者の決定は構想書「決定事項と未決定事項」（§14）にも載る。Discussions を決定の正本にしない |
 
 カテゴリは既定の `Ideas` を使う。カテゴリを分けるときは、先に本書を改訂する（第 2 章）。
 

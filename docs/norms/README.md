@@ -19,10 +19,11 @@
 
 | ファイル | 中身 |
 |---|---|
-| [`project.md`](project.md) | プロジェクトの規範。構想書 §8「ライブラリに焼き込む決めごと」、語彙の変更の手続き、規範の改訂の手続き |
+| [`project.md`](project.md) | プロジェクトの規範。構想書 §8「ライブラリに焼き込む決めごと」、語彙の変更の手続き、規範の改訂の手続き、開発に方法を当てる手続き（コアライブラリの変更の承認、決定の記録） |
 | [`github.md`](github.md) | GitHub の使い方。機能を使い始める順序（先に規範、後に設定）、issue、Milestone とフェーズ、Projects の板、PR とレビュー、Discussions、main の保護 |
 | [`autonomy.md`](autonomy.md) | 自律の範囲と所有者の判断。既定は進めること、進めてよい条件、所有者に上げる判断（戻せない操作・権限の緩和・所有者が決める事項・規範に答えが無い判断）、上げ方 |
 | [`security.md`](security.md) | セキュリティ。公開の repo に書かないもの、秘密情報と外への送信、読める範囲と送れる範囲、依存と脆弱性 |
+| [`../decisions/README.md`](../decisions/README.md) | 決定の記録の書き方。記録そのものは `docs/decisions/` に 1 件 1 ファイル |
 | [`../roles/coder.md`](../roles/coder.md) | Coder（実装の担当）の役割の定義 |
 
 製品の考え方の正本は [`../concept.md`](../concept.md)（構想書）である。規範と構想書が食い違うときは、構想書の決定事項（§14）を正とし、規範の改訂を issue で提起する。

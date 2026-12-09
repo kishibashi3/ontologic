@@ -38,6 +38,16 @@ fleet の担当を表すラベル。意味は `fleet/README.md`「板とラベ�
 - 全席が同一の GitHub アカウントのため、GitHub の「承認」（Approve）は承認者を区別できない。レビューの承認は、@reviewer の footer が本文の最後の空でない行にあり、`LGTM ✅` を含み、現在の head に対するコメントだけを数える
 - 同じ理由で、必須の承認レビュー・CODEOWNERS は使わない
 
+## コアライブラリの変更の承認（`docs/norms/project.md` 第 5.1 節）
+
+| 層 1 の語 | fleet での割り当て |
+|---|---|
+| 作った者 | 実装の席（@ontologic-coder） |
+| 作った者以外の承認 | @reviewer の `LGTM ✅`。判定は上の「レビューの依頼と承認の判定」と同じ（footer が最後の空でない行、現在の head） |
+| 必須の検査 | コアライブラリ（`.github/core-paths`）に触れる PR で、上の承認が無ければ失敗する GitHub Actions の検査。ruleset の required status check に入れる |
+
+- 限界: 全席が同一のアカウントなので、検査が見分けられるのは本文の footer だけである。footer は書いた席の自己申告で、別の席が書くことを GitHub は止めない。検査は「承認の手順を飛ばした merge」を止めるが、「承認の偽装」は止めない。偽装を止めるには、承認の記録を席ごとに分けて検証できる仕組み（gateway の監査の記録と照合する等）が要る。それまでは、@planner が merge の前に承認のコメントを読む手順（`fleet/README.md`「レビューと merge」）を残す
+
 ## GitHub のエージェント機能
 
 GitHub 側のエージェント機能（Copilot coding agent への担当付け、Copilot code review 等）は使わない。実装・レビューは fleet の席が行う。GitHub の機能は、板の自動化・sub-issue と依存関係・issue forms・Milestone・ruleset・Discussions・Dependabot などの基盤の機能に限る。
