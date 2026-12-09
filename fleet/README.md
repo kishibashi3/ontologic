@@ -46,7 +46,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 1. PR の作者は、PR を作った後に `@scheduler /run_in 10m @reviewer PR #<番号> のレビューをお願いします。` を送る（CI が通った後に @reviewer に届く）
 2. @reviewer が、その時点の head に対して `LGTM ✅` を PR にコメントする
 3. 作者は、完成したら PR に「この head で完成。以降 push しません」と書く（head の固定の宣言）。LGTM の後に head が動いたら、LGTM を取り直す
-4. `merge:planner` の PR は、現在の head への LGTM、CI green、head の固定の宣言がそろったら @planner が merge する。`merge:kishibashi3` の PR は kishibashi3 が merge する
+4. `merge:planner` の PR は、現在の head への LGTM、CI green、head の固定の宣言がそろったら @planner が merge する。`merge:kishibashi3` の PR は kishibashi3 が merge する。根の `CLAUDE.md` に触れる PR は、kishibashi3 が GitHub 上で自分で merge し、@planner を含む席は merge しない（根の `CLAUDE.md`「規範の核」第 6 項）
 
 規範文書の変更を提起した席は、その変更を承認しない（根の `CLAUDE.md`「規範の核」第 2 項）。根の `CLAUDE.md` に触れない規範文書の変更は、提起した席以外の @reviewer の、現在の head に対する `LGTM ✅` を承認として、@planner が merge する（`docs/norms/project.md` 第 4.2 節）。
 

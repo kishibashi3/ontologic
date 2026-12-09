@@ -95,8 +95,8 @@
 - 承認の形（GitHub の承認レビューか、コメントか）と、必須の承認レビュー・CODEOWNERS を使うかは、運用環境で決める（層 2）。承認を機械で担保するのは、`project.md` 第 5.1 節の必須の検査である（`docs/decisions/0008-approval-by-comment.md`）
 - コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）。検査は issue #26 で入れる。入るまでは、merge する者が現在の head に対する承認を読んで確かめる
 - 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
-- 根の `CLAUDE.md` に触れる PR は、所有者が merge する。merge が所有者の承認になる（根の `CLAUDE.md`「規範の核」第 6 項）
-- 根の `CLAUDE.md` に触れる PR は、所有者のレビューを必須とする。PR の差分に根の `CLAUDE.md` が含まれるかで、ruleset の必須の検査が機械的に判定する。所有者の承認の印が現在の head に無い間は検査が失敗し、merge できない。承認の印の形は運用環境と検査の設計で決める（issue #26）。誰かが PR を分類する判断には頼らない
+- 根の `CLAUDE.md` に触れる PR は、所有者が GitHub 上で自分で merge する。merge が所有者の承認になる。エージェントは、根の `CLAUDE.md` に触れる PR を merge しない（根の `CLAUDE.md`「規範の核」第 6 項）
+- PR の差分に根の `CLAUDE.md` が含まれるかを、ruleset の必須の検査が機械的に判定する。含まれていたら、検査はその PR を「所有者の番」として止め、PR 上にそう表示する。検査の役は止めて見せることで、所有者の承認の印の真偽は判定しない。止め方と、所有者が自分で merge するときの通し方は検査の設計で決める（issue #26）。誰かが PR を分類する判断には頼らない
 - 根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`・`docs/decisions/`・`fleet/`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
 - 構想書の改訂の PR も、所有者が merge する（`autonomy.md` 第 5.3 節）
 - merge は squash で行い、branch を消す
@@ -120,7 +120,7 @@
 
 | PR の差分に含まれるパス | 必須とする承認 |
 |---|---|
-| 根の `CLAUDE.md` | 所有者のレビュー（第 6 章） |
+| 根の `CLAUDE.md` | 所有者が自分で merge する。検査は「所有者の番」として止める（第 6 章） |
 | コアライブラリ（`.github/core-paths`） | 作った者以外の承認（`project.md` 第 5.1 節） |
 | 上のどちらも含まない | 検査は成功する。承認は第 6 章の merge の条件で数える |
 
