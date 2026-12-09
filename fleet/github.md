@@ -4,9 +4,9 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
+| 版 | v2（草案。所有者が main に入れる merge で承認した時点で v2 とする）。版の規則は `docs/norms/project.md` 第 4.1 節に従う |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/norms/github.md` v1、`fleet/README.md` v1 |
+| 準拠先 | `docs/norms/github.md` v2、`fleet/README.md` v1 |
 
 ## 担当の割り当て
 
@@ -16,6 +16,7 @@
 | 機能を新しく使い始めるときの本書・層 1 の改訂の提起 | @planner |
 | 実装の担当 | ラベル `impl:<席>` の席（例: @ontologic-coder） |
 | レビュー | @reviewer |
+| PR を伴わない close の確認と、not planned の同意（`docs/norms/github.md` 第 3.1 節）。作った者以外の、起票者または板の管理者。候補が作った者と同じ者しかいないときは kishibashi3 に上げる | 起票者は、issue 本文の最後の footer の席。板の管理者は @planner |
 | merge | ラベル `merge:planner` の PR は @planner、`merge:kishibashi3` の PR は kishibashi3 |
 
 板の `owner` 欄には、席の handle（`@ontologic-coder` 等）か `kishibashi3` を書く。
@@ -53,6 +54,13 @@ fleet の担当を表すラベル。意味は `fleet/README.md`「板とラベ�
 ## GitHub のエージェント機能
 
 GitHub 側のエージェント機能（Copilot coding agent への担当付け、Copilot code review 等）は使わない。実装・レビューは fleet の席が行う。GitHub の機能は、板の自動化・sub-issue と依存関係・issue forms・Milestone・ruleset・Discussions・Dependabot などの基盤の機能に限る。
+
+## 改訂の記録
+
+| 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
+|---|---|---|---|---|
+| v1 | 2026-12-09 | kishibashi3 | 初版。GitHub の使い方（層 1）の fleet での割り当て。担当の席、ラベル、レビューの依頼と承認の判定、コアライブラリの変更の承認 | issue #19・#23・#26、決定の記録 0008・0010 |
+| v2 | （merge の日） | kishibashi3 | 「担当の割り当て」に、PR を伴わない close の確認と not planned の同意の席を足す。準拠先を `docs/norms/github.md` v2 にする。改訂の記録の表を置く | issue #30、層 2 も版の規則に従うという所有者の決定（PR #31 のレビューの Minor 1 への回答、issue #32 の [所有者の決定のコメント](https://github.com/kishibashi3/ontologic/issues/32#issuecomment-7561012352)） |
 
 ---
 
