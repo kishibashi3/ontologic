@@ -51,6 +51,7 @@
 | [0006](0006-design-principles-and-promotion.md) | 設計の原則を規範に置き、決定の記録から昇格させる | 採用 |
 | [0007](0007-require-pr-to-main.md) | main への変更に PR を必須にする | 採用 |
 | [0008](0008-approval-by-comment.md) | 承認をコメントで数え、必須の承認レビュー・CODEOWNERS を使わない | 採用 |
+| [0009](0009-norm-revision-record-and-tags.md) | 規範の改訂の記録を「改訂の記録」の表に置き、承認の merge の直後に版の tag を打つ | 採用 |
 
 ---
 

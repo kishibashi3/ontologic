@@ -20,7 +20,7 @@ Rust のコードの作法（書式・命名・慣用の書き方・禁止する
 
 文書の規則集は作らない。作法は rustfmt と clippy の設定が持ち、CI の必須の検査で担保する。
 
-- CI の関門: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。どれかが落ちた PR は merge できない（ruleset の必須の status check）
+- CI の関門: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。どれかが落ちた PR は merge できない（ruleset の必須の status check）。設定は issue #1 で入れる。入るまでは、レビューする者が手で走らせて確かめる
 - ライブラリの crate の lint: `unwrap` は原則禁止（テストのコードは除く）。`unsafe` のコードは禁止（`forbid(unsafe_code)`）。設定で禁止した書き方を個別に許すときは、許す箇所に理由を書く
 - 依存の crate を足す PR には、足す理由を書く
 
