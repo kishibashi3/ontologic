@@ -1,0 +1,53 @@
+name: 作業
+description: 実装・設計・調査の作業を 1 件起票する
+title: "[P?] "
+labels: ["status:wait"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        1 件の issue は 1 本の PR で閉じる大きさにする。設計の提案や規範の改訂の提案は、issue ではなく Discussions に書く。
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+      description: この作業で何が手に入るか。構想書（docs/concept.md）の該当する節があれば書く
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了の定義
+      description: レビューする人が確かめられる形で、箇条書きにする
+    validations:
+      required: true
+  - type: textarea
+    id: prerequisites
+    attributes:
+      label: 前提
+      description: 先に閉じる issue は、ここに書いたうえで issue の依存関係（blocked by）にも登録する。著者の決定が要るものもここに書く
+  - type: dropdown
+    id: phase
+    attributes:
+      label: フェーズ
+      options:
+        - "0（構想・検証）"
+        - "1（MVP）"
+    validations:
+      required: true
+  - type: dropdown
+    id: confidence
+    attributes:
+      label: 予測の確からしさ
+      options:
+        - 固い
+        - 見込み
+        - 揺れる
+  - type: dropdown
+    id: tokens
+    attributes:
+      label: 予測のトークン量
+      options:
+        - 10 万未満
+        - 10 万〜100 万
+        - 100 万〜1000 万
