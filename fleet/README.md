@@ -37,8 +37,8 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 |---|---|
 | `impl:ontologic-coder` | 実装の担当が @ontologic-coder |
 | `review:reviewer` | レビューの担当が @reviewer |
-| `merge:planner` | revert で戻せる PR。@planner が merge する。`docs/norms/core.md` に触れない規範文書（`docs/norms/`・`docs/roles/`・`fleet/`・根の `CLAUDE.md`）の変更もここに入れる |
-| `merge:kishibashi3` | kishibashi3 が merge するか判断する PR。`docs/norms/core.md` に触れる変更と、`docs/norms/autonomy.md` 第 5.1 節〜第 5.3 節に当たる変更はここに入れる。merge が所有者の承認になる |
+| `merge:planner` | revert で戻せる PR。@planner が merge する。「規範の核」の節に触れない規範文書（`docs/norms/`・`docs/roles/`・`fleet/`・根の `CLAUDE.md`）の変更もここに入れる |
+| `merge:kishibashi3` | kishibashi3 が merge するか判断する PR。「規範の核」の節に触れる変更と、`docs/norms/autonomy.md` 第 5.1 節〜第 5.3 節に当たる変更はここに入れる。merge が所有者の承認になる |
 | `status:wait` | 別の issue か他の人の決定を待っている |
 
 ## レビューと merge
@@ -48,7 +48,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 3. 作者は、完成したら PR に「この head で完成。以降 push しません」と書く（head の固定の宣言）。LGTM の後に head が動いたら、LGTM を取り直す
 4. `merge:planner` の PR は、現在の head への LGTM、CI green、head の固定の宣言がそろったら @planner が merge する。`merge:kishibashi3` の PR は kishibashi3 が merge する
 
-規範文書の変更を提起した席は、その変更を承認しない（`docs/norms/core.md` 第 2 章）。`core.md` に触れない規範文書の変更は、提起した席以外の @reviewer の、現在の head に対する `LGTM ✅` を承認として、@planner が merge する（`docs/norms/project.md` 第 4.2 節）。
+規範文書の変更を提起した席は、その変更を承認しない（根の `CLAUDE.md`「規範の核」第 2 項）。「規範の核」の節に触れない規範文書の変更は、提起した席以外の @reviewer の、現在の head に対する `LGTM ✅` を承認として、@planner が merge する（`docs/norms/project.md` 第 4.2 節）。
 
 ## 公開の repo に書かないこと
 
