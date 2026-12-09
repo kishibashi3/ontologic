@@ -16,6 +16,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 |---|---|
 | `README.md`（本書） | fleet 全体の運用: 確認（L1）の上げ先、板とラベル、レビューと merge の手順 |
 | [`github.md`](github.md) | `docs/norms/github.md` の fleet での割り当て: 板の管理者、ラベル、レビューの依頼と承認の判定、使わない機能 |
+| [`autonomy.md`](autonomy.md) | `docs/norms/autonomy.md`・`docs/norms/security.md` の fleet での割り当て: 権限の段階との対応、送り先、席の権限設定、push 前の検査 |
 | [`ontologic-coder.md`](ontologic-coder.md) | `docs/roles/coder.md` の役割を fleet で担う席 @ontologic-coder の運用 |
 
 ## 権限の段階
@@ -23,8 +24,8 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 | 段階 | 中身 | 誰が判断するか |
 |---|---|---|
 | L0 | 担当 issue の実装・テスト・PR 作成など、自分の担当範囲に閉じた作業 | 席が自分で進める |
-| L1 | `docs/roles/coder.md`「確認が要る変更」、この repo 以外への書き込み | @planner に送る。@planner が @muse に上げ、判断が要るものは kishibashi3 に上がる。判断は issue か PR のコメントで残してもらい、それを見てから進める |
-| L2 | `docs/roles/coder.md`「決めないこと」、外部への重大な影響がある操作、repo の公開範囲の変更・削除 | kishibashi3 のみ |
+| L1 | `docs/roles/coder.md`「確認が要る変更」、`docs/norms/autonomy.md` 第 5.4 節、この repo 以外への書き込み | @planner に送る。@planner が @muse に上げ、判断が要るものは kishibashi3 に上がる。判断は issue か PR のコメントで残してもらい、それを見てから進める |
+| L2 | `docs/roles/coder.md`「決めないこと」、`docs/norms/autonomy.md` 第 5.1 節〜第 5.3 節（戻せない操作・権限の緩和・所有者が決める事項）、repo の公開範囲の変更・削除 | kishibashi3 のみ |
 
 ## 板とラベル
 
@@ -51,7 +52,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 
 ## 公開の repo に書かないこと
 
-この repo は public である。層 2 にも次を書かない: VM の絶対パス、token・secret、fleet の他の repo の内部の事情。
+この repo は public である。層 2 も `docs/norms/security.md` 第 3 章に従う。とくに、VM の絶対パス、token・secret、fleet の他の repo の内部の事情、仕事の案件名・顧客名・人名を書かない。
 
 ---
 
