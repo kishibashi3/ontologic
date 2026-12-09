@@ -95,8 +95,8 @@
 - 承認の形（GitHub の承認レビューか、コメントか）と、必須の承認レビュー・CODEOWNERS を使うかは、運用環境で決める（層 2）。承認を機械で担保するのは、`project.md` 第 5.1 節の必須の検査である（`docs/decisions/0008-approval-by-comment.md`）
 - コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）。検査は issue #26 で入れる。入るまでは、merge する者が現在の head に対する承認を読んで確かめる
 - 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
-- 「規範の核」の節に触れる PR は、所有者が merge する。merge が所有者の承認になる（根の `CLAUDE.md`「規範の核」第 6 項）
-- 「規範の核」の節に触れない規範文書（`docs/norms/`・`docs/roles/`・根の `CLAUDE.md`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
+- 根の `CLAUDE.md` に触れる PR は、所有者が merge する。merge が所有者の承認になる（根の `CLAUDE.md`「規範の核」第 6 項）
+- 根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
 - 構想書の改訂の PR も、所有者が merge する（`autonomy.md` 第 5.3 節）
 - merge は squash で行い、branch を消す
 
