@@ -37,8 +37,8 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 |---|---|
 | `impl:ontologic-coder` | 実装の担当が @ontologic-coder |
 | `review:reviewer` | レビューの担当が @reviewer |
-| `merge:planner` | revert で戻せる PR。@planner が merge する。根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`・`fleet/`）の変更もここに入れる |
-| `merge:kishibashi3` | kishibashi3 が merge するか判断する PR。根の `CLAUDE.md` に触れる変更と、`docs/norms/autonomy.md` 第 5.1 節〜第 5.3 節に当たる変更はここに入れる。merge が所有者の承認になる |
+| `merge:planner` | revert で戻せる PR。@planner が merge する。根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`・`docs/decisions/`・`fleet/`）の変更もここに入れる |
+| `merge:kishibashi3` | kishibashi3 が merge するか判断する PR。根の `CLAUDE.md` に触れる変更と、`docs/norms/autonomy.md` 第 5.1 節〜第 5.3 節の操作を含む PR（ruleset・CI の必須の検査の変更など。規範文書の文を書き換えるだけの PR は含まない）はここに入れる。merge が所有者の承認になる |
 | `status:wait` | 別の issue か他の人の決定を待っている |
 
 ## レビューと merge

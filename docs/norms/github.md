@@ -97,7 +97,7 @@
 - 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
 - 根の `CLAUDE.md` に触れる PR は、所有者が merge する。merge が所有者の承認になる（根の `CLAUDE.md`「規範の核」第 6 項）
 - 根の `CLAUDE.md` に触れる PR は、所有者のレビューを必須とする。PR の差分に根の `CLAUDE.md` が含まれるかで、ruleset の必須の検査が機械的に判定する。所有者の承認の印が現在の head に無い間は検査が失敗し、merge できない。承認の印の形は運用環境と検査の設計で決める（issue #26）。誰かが PR を分類する判断には頼らない
-- 根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
+- 根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`・`docs/decisions/`・`fleet/`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
 - 構想書の改訂の PR も、所有者が merge する（`autonomy.md` 第 5.3 節）
 - merge は squash で行い、branch を消す
 
