@@ -47,6 +47,8 @@
 | [0002](0002-no-github-agent-features.md) | GitHub 側のエージェント機能を使わない | 採用 |
 | [0003](0003-apply-method-to-development.md) | 開発の手続きに道具の方法を当てる | 採用 |
 | [0004](0004-free-plan-only.md) | GitHub の機能を無料プランの範囲に限る | 採用 |
+| [0005](0005-rust-style-by-tools.md) | Rust のコードの作法を rustfmt と clippy に持たせる | 採用 |
+| [0006](0006-design-principles-and-promotion.md) | 設計の原則を規範に置き、決定の記録から昇格させる | 採用 |
 
 ---
 
