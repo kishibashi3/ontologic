@@ -96,6 +96,7 @@
 - コアライブラリに触れる PR は、作った者以外の承認を ruleset の必須の検査で担保する（`project.md` 第 5.1 節）。検査は issue #26 で入れる。入るまでは、merge する者が現在の head に対する承認を読んで確かめる
 - 設計の判断を含む PR は、同じ PR で `docs/decisions/` に記録を足す（`project.md` 第 5.2 節）
 - 根の `CLAUDE.md` に触れる PR は、所有者が merge する。merge が所有者の承認になる（根の `CLAUDE.md`「規範の核」第 6 項）
+- 根の `CLAUDE.md` に触れる PR は、所有者のレビューを必須とする。PR の差分に根の `CLAUDE.md` が含まれるかで、ruleset の必須の検査が機械的に判定する。所有者の承認の印が現在の head に無い間は検査が失敗し、merge できない。承認の印の形は運用環境と検査の設計で決める（issue #26）。誰かが PR を分類する判断には頼らない
 - 根の `CLAUDE.md` に触れない規範文書（`docs/norms/`・`docs/roles/`）の変更は、改訂を提起した者以外の、現在の head に対する承認と、上の merge の条件がそろえば、エージェントが merge してよい（`project.md` 第 4.2 節）
 - 構想書の改訂の PR も、所有者が merge する（`autonomy.md` 第 5.3 節）
 - merge は squash で行い、branch を消す
@@ -115,7 +116,16 @@
 
 - default branch（main）の削除と force-push を、ruleset で例外なく禁止する
 - main への変更に PR を必須にする（ruleset の `pull_request` の規則）。所有者も例外にしない。必要な承認レビューの数は 0 とし、承認は第 6 章の形で数える（`docs/decisions/0007-require-pr-to-main.md`・`0008-approval-by-comment.md`）。設定は本書の v1 が承認された後に行う（issue #23）。設定までは、第 6 章のとおり main へ直接 push しない
-- コアライブラリの必須の検査は、検査が動くことを確かめた後に ruleset の必須の status check に足す（issue #26）
+- ruleset の必須の検査は、PR の差分のパスで判定する（issue #26）:
+
+| PR の差分に含まれるパス | 必須とする承認 |
+|---|---|
+| 根の `CLAUDE.md` | 所有者のレビュー（第 6 章） |
+| コアライブラリ（`.github/core-paths`） | 作った者以外の承認（`project.md` 第 5.1 節） |
+| 上のどちらも含まない | 検査は成功する。承認は第 6 章の merge の条件で数える |
+
+- 両方を含む PR は、両方の承認を要する
+- 必須の検査は、検査が動くことを確かめた後に ruleset の必須の status check に足す（issue #26）。PR #20（本書の初版）は所有者が merge するので、この検査の適用は PR #20 の merge の後の PR からとする
 - Dependabot の脆弱性の警告と security updates を有効にする。Dependabot の PR も、第 6 章のとおりレビューしてから merge する
 - secret scanning と push protection を有効にしたままにする。token・secret を commit しない
 
@@ -123,7 +133,7 @@
 
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
 |---|---|---|---|---|
-| v1 | （merge の日） | kishibashi3 | 初版。2026-12-09 に設定済みの機能の使い方の書き起こしと、板・issue・PR・Discussions・Milestone の使い方。main への PR の必須化 | 著者の指示（2026-12-09「使い方とかも、まず規範化してもらって」）、issue #19・#23、決定の記録 0007・0008 |
+| v1 | （merge の日） | kishibashi3 | 初版。2026-12-09 に設定済みの機能の使い方の書き起こしと、板・issue・PR・Discussions・Milestone の使い方。main への PR の必須化。根の `CLAUDE.md` とコアライブラリのパスで必須の承認を判定する検査 | 著者の指示（2026-12-09「使い方とかも、まず規範化してもらって」）、issue #19・#23・#26、決定の記録 0007・0008・0010 |
 
 ---
 

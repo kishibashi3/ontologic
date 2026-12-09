@@ -45,6 +45,7 @@ fleet の担当を表すラベル。意味は `fleet/README.md`「板とラベ�
 | 作った者 | 実装の席（@ontologic-coder） |
 | 作った者以外の承認 | @reviewer の `LGTM ✅`。判定は上の「レビューの依頼と承認の判定」と同じ（footer が最後の空でない行、現在の head） |
 | 必須の検査 | コアライブラリ（`.github/core-paths`）に触れる PR で、上の承認が無ければ失敗する GitHub Actions の検査。ruleset の required status check に入れる |
+| 根の `CLAUDE.md` の検査 | 根の `CLAUDE.md` に触れる PR で、所有者（kishibashi3）の承認の印が現在の head に無ければ失敗する。印の形（所有者のコメント等）は issue #26 の設計で決める。全席が同一のアカウントなので、印は席の footer と見分けられる形にする。下の「限界」は、この印にも当てはまる |
 
 - 限界: 全席が同一のアカウントなので、検査が見分けられるのは本文の footer だけである。footer は書いた席の自己申告で、別の席が書くことを GitHub は止めない。検査は「承認の手順を飛ばした merge」を止めるが、「承認の偽装」は止めない。偽装を止めるには、承認の記録を席ごとに分けて検証できる仕組み（gateway の監査の記録と照合する等）が要る。それまでは、@planner が merge の前に承認のコメントを読む手順（`fleet/README.md`「レビューと merge」）を残す
 
