@@ -14,7 +14,7 @@
 | 所有者 | kishibashi3 |
 | 観測 | この repo の issue・PR・Discussions・Projects の板 |
 | 見直しの契機 | GitHub の機能を新しく使い始めるとき、やめるとき。本書に従って困った事例が issue に記録されたとき |
-| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`project.md` v1 |
+| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`project.md` v2 |
 
 ## 2. 機能を使い始める順序
 
