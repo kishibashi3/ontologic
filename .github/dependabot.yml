@@ -1,7 +1,0 @@
-# Rust の依存（cargo）は、作業場を作る #1 で追加する
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
