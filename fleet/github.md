@@ -59,8 +59,8 @@ GitHub 側のエージェント機能（Copilot coding agent への担当付け�
 
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
 |---|---|---|---|---|
-| v1 | （merge の日） | kishibashi3 | 初版。GitHub の使い方（層 1）の fleet での割り当て。担当の席、ラベル、レビューの依頼と承認の判定、コアライブラリの変更の承認 | issue #19・#23・#26、決定の記録 0008・0010 |
-| v2 | （merge の日） | kishibashi3 | 「担当の割り当て」に、PR を伴わない close の確認と not planned の同意の席を足す。準拠先を `docs/norms/github.md` v2 にする。改訂の記録の表を置く | issue #30、層 2 も版の規則に従うという所有者の決定（PR #31 のレビューの Minor 1 への回答、issue #32 のコメント） |
+| v1 | 2026-12-09 | kishibashi3 | 初版。GitHub の使い方（層 1）の fleet での割り当て。担当の席、ラベル、レビューの依頼と承認の判定、コアライブラリの変更の承認 | issue #19・#23・#26、決定の記録 0008・0010 |
+| v2 | （merge の日） | kishibashi3 | 「担当の割り当て」に、PR を伴わない close の確認と not planned の同意の席を足す。準拠先を `docs/norms/github.md` v2 にする。改訂の記録の表を置く | issue #30、層 2 も版の規則に従うという所有者の決定（PR #31 のレビューの Minor 1 への回答、issue #32 の [所有者の決定のコメント](https://github.com/kishibashi3/ontologic/issues/32#issuecomment-7561012352)） |
 
 ---
 
