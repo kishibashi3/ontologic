@@ -46,6 +46,7 @@
 | [0001](0001-norms-in-repo-two-layers.md) | 規範を repo の中に置き、プロジェクト固有と運用環境由来の 2 層に分ける | 採用 |
 | [0002](0002-no-github-agent-features.md) | GitHub 側のエージェント機能を使わない | 採用 |
 | [0003](0003-apply-method-to-development.md) | 開発の手続きに道具の方法を当てる | 採用 |
+| [0004](0004-free-plan-only.md) | GitHub の機能を無料プランの範囲に限る | 採用 |
 
 ---
 
