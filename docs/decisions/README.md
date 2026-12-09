@@ -53,6 +53,7 @@
 | [0008](0008-approval-by-comment.md) | 承認をコメントで数え、必須の承認レビュー・CODEOWNERS を使わない | 採用 |
 | [0009](0009-norm-revision-record-and-tags.md) | 規範の改訂の記録を「改訂の記録」の表に置き、承認の merge の直後に版の tag を打つ | 採用 |
 | [0010](0010-norm-core-separated.md) | 所有者だけが変える条項を根の `CLAUDE.md` の「規範の核」の節に分け、根の `CLAUDE.md` 全体の変更を所有者に限る。緩める改訂の判定に頼らない | 採用 |
+| [0011](0011-rust-workspace-lints.md) | Rust の作業場の lint の値（`expect_used` も禁止）と CI の組み立て（検査ごとの job、外部の action は checkout のみ） | 採用 |
 
 ---
 

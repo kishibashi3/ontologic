@@ -1,0 +1,9 @@
+[package]
+name = "ontologic-core"
+description = "ontologic のライブラリ（crate 名は仮。名称は未決定）"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
