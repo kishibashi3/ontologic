@@ -1,6 +1,7 @@
 //! バックエンド評価（#2 の `docs/backend-eval.md` §2・§5）の試作。Oxigraph のメモリ内ストア上に、
 //! 「提案→接続→確定→断面」の 1 本を書く。コアライブラリの API ではない。
 
+pub mod mapping;
 pub mod sqlite;
 
 use std::collections::HashMap;
@@ -466,7 +467,13 @@ impl Proto {
             title = ont("title")?.as_str(),
             asg = ont("assignee")?.as_str(),
         );
-        let ids = self.identity_map_at(Some(n))?;
+        self.rows_from(&q, Some(n))
+    }
+
+    /// 断面の SELECT（`?i ?t ?a` の順）を実行し、名寄せの代表に寄せた行にする。
+    /// `at` は名寄せ（接続）を見る版。
+    pub(crate) fn rows_from(&self, q: &str, at: Option<u64>) -> Result<Vec<IssueRow>, Error> {
+        let ids = self.identity_map_at(at)?;
         let canon = |t: &Term| -> Option<String> {
             match t {
                 Term::NamedNode(n) => Some(
@@ -479,7 +486,7 @@ impl Proto {
         };
         let no_record = ont("NoRecord")?.as_str().to_owned();
         let mut rows: Vec<IssueRow> = Vec::new();
-        for r in self.select(&q)? {
+        for r in self.select(q)? {
             let (Some(i), Some(Term::Literal(t))) = (&r[0], &r[1]) else {
                 continue;
             };
@@ -632,6 +639,62 @@ impl Proto {
         let mut loader = self.store.bulk_loader();
         loader.load_quads(quads).map_err(st)?;
         loader.commit().map_err(st)
+    }
+
+    /// 写し方の直しの測定用（M-A'）。グラフは「層×記録」の粒度（`per_record` 個体ごとに 1 つ）にとどめ、
+    /// 位置は個体ごとに `g:meta` の `<個体> ont:at <位置>` と `<位置> ont:location "…"` で持つ。
+    /// 位置は `per_position` 個体ごとに 1 つ。グラフ数は位置の細かさに依存しない。
+    pub fn load_bulk_confirmed_positioned(
+        &self,
+        individuals: usize,
+        per_record: usize,
+        per_position: usize,
+    ) -> Result<(), Error> {
+        self.load_bulk_confirmed_with(individuals, per_record)?;
+        let m = GraphName::NamedNode(meta()?);
+        let (at, loc) = (ont("at")?, ont("location")?);
+        let mut quads: Vec<Quad> = Vec::with_capacity(individuals + individuals / per_position + 1);
+        for i in 0..individuals {
+            let pos = iri(&format!("{G}pos/{}", i / per_position))?;
+            if i % per_position == 0 {
+                quads.push(Quad::new(
+                    pos.clone(),
+                    loc.clone(),
+                    Literal::new_simple_literal(format!("L{}", i / per_position)),
+                    m.clone(),
+                ));
+            }
+            quads.push(Quad::new(
+                iri(&format!("https://ontologic.example/ex#n{i}"))?,
+                at.clone(),
+                pos,
+                m.clone(),
+            ));
+        }
+        let mut loader = self.store.bulk_loader();
+        loader.load_quads(quads).map_err(st)?;
+        loader.commit().map_err(st)
+    }
+
+    /// 断面に出典の位置を添えた版（課題ごとに位置を 1 つ引く）。
+    pub fn section_issues_with_position(&self) -> Result<usize, Error> {
+        let n = self.version()?;
+        let q = format!(
+            "SELECT ?i ?t ?l WHERE {{
+               GRAPH {m} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v . FILTER(?v <= {n}) }}
+               GRAPH ?g {{ ?i a <{issue}> ; <{title}> ?t }}
+               GRAPH {m} {{ ?i <{at}> ?p . ?p <{loc}> ?l }}
+             }}",
+            m = meta()?,
+            layer = ont("layer")?.as_str(),
+            conf = ont("Confirmed")?.as_str(),
+            intro = ont("introducedIn")?.as_str(),
+            issue = ont("Issue")?.as_str(),
+            title = ont("title")?.as_str(),
+            at = ont("at")?.as_str(),
+            loc = ont("location")?.as_str(),
+        );
+        Ok(self.select(&q)?.len())
     }
 
     /// 速さの測定用。確定済みの接続を `links` 本、一括で入れる。
