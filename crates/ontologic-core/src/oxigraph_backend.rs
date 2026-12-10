@@ -1305,3 +1305,40 @@ impl Backend for OxigraphBackend {
         self.export_now(fmt, at)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conformance::block_on;
+
+    #[test]
+    fn put_record_keeps_distinct_origins_per_record() -> BResult<()> {
+        let backend = OxigraphBackend::in_memory()?;
+        let put = |origin: &str, body: &str| {
+            block_on(backend.put_record(NewRecord {
+                body: body.as_bytes().to_vec(),
+                origin: origin.into(),
+                content_hash: body.into(),
+            }))
+        };
+
+        let first = put("first.txt", "first")?;
+        assert_eq!(put("alias.md", "first")?, first);
+        assert_eq!(put("first.txt", "first")?, first);
+        assert_eq!(put("alias.md", "first")?, first);
+        let second = put("first.txt", "second")?;
+        assert_ne!(first, second);
+
+        let mut origins = block_on(backend.record_origins())?;
+        origins.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then(a.1.cmp(&b.1)));
+        assert_eq!(
+            origins,
+            vec![
+                (first.clone(), "alias.md".into()),
+                (first, "first.txt".into()),
+                (second, "first.txt".into()),
+            ]
+        );
+        Ok(())
+    }
+}
