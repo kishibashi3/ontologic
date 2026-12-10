@@ -1,10 +1,20 @@
 //! ontologic のライブラリ。
 
 pub mod backend;
+pub mod conformance;
+mod error;
 mod issue_workflow;
 pub mod model;
+mod oxigraph_backend;
+mod store;
+mod view;
 
+pub use error::Error;
 pub use issue_workflow::run_issue_workflow;
+pub use oxigraph_backend::OxigraphBackend;
+pub use store::{ConflictPolicy, PolicyOutcome, Store};
+pub use view::{IdentityLink, IdentityView, Resolution, StoredFact};
+
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。
 #[must_use]
 pub fn version() -> &'static str {

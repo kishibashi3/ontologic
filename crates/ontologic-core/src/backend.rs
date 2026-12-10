@@ -10,7 +10,7 @@ use std::future::Future;
 
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, FactKey, IndividualId, Iri, LinkId,
-    Location, ProposalId, RecordId, VersionNo,
+    Location, ProposalId, RecordId, Source, VersionNo,
 };
 
 /// 生の出典。`Store` が記録の登録を確かめてから `Source` にする。
@@ -65,7 +65,16 @@ pub struct Proposal {
     pub decision: Option<ProposalDecision>,
 }
 
-/// 確定の履歴 1 件。追記のみ。
+/// 変更の種別（`Change` に残す）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChangeKind {
+    Facts,
+    TypeChange,
+    IdentityClaim,
+    IdentityRevoke,
+}
+
+/// 確定の履歴 1 件。追記のみ。どの種別の変更でも提案者と承認者を残す（#44）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub id: ChangeId,
@@ -75,13 +84,15 @@ pub struct Change {
     pub decided_by: ActorId,
     /// 確定の時刻（UNIX 秒）。
     pub at: u64,
+    pub kinds: Vec<ChangeKind>,
 }
 
 /// `apply` の結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedChange {
-    pub version: VersionNo,
-    pub change: ChangeId,
+    pub change: Change,
+    /// 新しく採番した接続（`ChangeSet.claims` と同じ順）。
+    pub links: Vec<LinkId>,
 }
 
 /// 衝突の状態。
@@ -103,8 +114,10 @@ pub enum BackendError {
     ProposalNotOpen(ProposalId),
     /// 衝突の状態が合わない、または提案が結び付いている（契約 8）。
     ConflictState(ConflictId),
-    /// 対象の個体に開いた同一性の衝突がある（契約 9）。
-    OpenConflict(IndividualId),
+    /// `ChangeSet` の前提（`guards`）が破れた。対象に開いた衝突がある（契約 9）。
+    OpenConflict(ConflictTarget),
+    /// 接続がすでに取り消し済み。
+    AlreadyRevoked(LinkId),
     /// 対象が無い。
     NotFound(String),
     /// 同じ `FactKey` の有効な行がすでにある（契約 7）。
@@ -121,12 +134,8 @@ impl fmt::Display for BackendError {
             }
             Self::ProposalNotOpen(id) => write!(f, "提案 {} は Open ではありません", id.0),
             Self::ConflictState(id) => write!(f, "衝突 {} の状態が合いません", id.0),
-            Self::OpenConflict(id) => write!(
-                f,
-                "個体 {}/{} に開いた同一性の衝突があります",
-                id.namespace().as_str(),
-                id.local()
-            ),
+            Self::OpenConflict(t) => write!(f, "対象に開いた衝突があります: {t:?}"),
+            Self::AlreadyRevoked(id) => write!(f, "接続 {} はすでに取り消し済みです", id.0),
             Self::NotFound(what) => write!(f, "見つかりません: {what}"),
             Self::AlreadyConfirmed => write!(f, "同じ事実がすでに有効です"),
             Self::Storage(msg) => write!(f, "保存先の失敗: {msg}"),
@@ -165,10 +174,22 @@ pub struct RawIdentityLink {
     pub id: LinkId,
     pub a: IndividualId,
     pub b: IndividualId,
+    pub basis: RawBasis,
     pub proposed_by: ActorId,
     pub decided_by: ActorId,
     pub introduced: VersionNo,
     pub revoked: Option<VersionNo>,
+    pub revoke_basis: Option<RawBasis>,
+    /// 取り消しを提案した者（#44）。
+    pub revoke_proposed_by: Option<ActorId>,
+    pub revoked_by: Option<ActorId>,
+}
+
+/// 生の根拠。`Store` が記録の登録を確かめて `Basis` にする。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RawBasis {
+    Source(RawSource),
+    Statement(String),
 }
 
 /// 確定層から読んだ事実（生の値）。
@@ -242,30 +263,55 @@ pub struct Conflict {
     pub rejected_proposals: Vec<ProposalId>,
 }
 
-/// 型の変更（出典つき。事実の追加と取り消しで表す）。
+/// 「対象に開いた衝突が無いこと」の前提。`kind` を指定したときは、その種別の衝突だけを数える。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypeChange {
-    pub add: Vec<Fact>,
-    pub retract: Vec<FactKey>,
+pub struct ConflictGuard {
+    pub target: ConflictTarget,
+    pub kind: Option<ConflictKind>,
+}
+
+/// 確定する同一性の接続。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLink {
+    pub a: IndividualId,
+    pub b: IndividualId,
+    pub basis: Basis,
+}
+
+/// 接続の取り消し。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokeLink {
+    pub link: LinkId,
+    pub basis: Basis,
+}
+
+/// 事実の取り下げ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetractFact {
+    pub key: FactKey,
+    pub basis: Source,
 }
 
 /// `Store` が検査したあとに組む、`apply` に渡す 1 つの原子的な単位。
-/// バックエンドは中身を解釈して不変条件を判定しない。
+/// バックエンドは中身を解釈して不変条件（出典・分離・人の確認）を判定しない。ただし、検査と書き込みの間に
+/// 状況が変わりうる前提（提案が `Open`、`guards`、同じ `FactKey` の二重、取り下げ・取り消しの対象が有効）は
+/// `apply` が原子的に確かめる（契約 7〜9）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeSet {
+    /// 確定する提案（`Open → Confirmed` を同じ単位で行う）。
     pub proposal: ProposalId,
     pub proposed_by: ActorId,
     pub decided_by: ActorId,
     pub at: u64,
+    pub kinds: Vec<ChangeKind>,
     pub add_facts: Vec<Fact>,
-    pub retract_facts: Vec<FactKey>,
-    pub type_changes: Vec<TypeChange>,
-    pub claim_links: Vec<(IndividualId, IndividualId)>,
-    pub revoke_links: Vec<LinkId>,
-    /// 提案に結び付いた衝突を閉じる指示。
-    pub close_conflict: Option<(ConflictId, ResolutionRecord)>,
-    /// 開いた同一性の衝突が無いことを前提とする個体。
-    pub require_no_open_conflict: Vec<IndividualId>,
+    pub retract_facts: Vec<RetractFact>,
+    pub claims: Vec<NewLink>,
+    pub revokes: Vec<RevokeLink>,
+    /// 提案に結び付いた衝突を同じ単位で閉じる指示。
+    pub resolve_conflicts: Vec<(ConflictId, ResolutionRecord)>,
+    /// 前提: これらの対象に開いた衝突が無い（破れていれば `OpenConflict`）。
+    pub guards: Vec<ConflictGuard>,
 }
 
 /// バックエンドの必須の範囲（`docs/library-api.md` §7.2）。契約 1〜9 は適合試験で確かめる。
@@ -434,10 +480,17 @@ mod tests {
                 });
             }
             *v += 1;
-            let _ = cs;
             Ok(AppliedChange {
-                version: VersionNo(*v),
-                change: ChangeId(*v),
+                change: Change {
+                    id: ChangeId(*v),
+                    version: VersionNo(*v),
+                    proposal: cs.proposal,
+                    proposed_by: cs.proposed_by,
+                    decided_by: cs.decided_by,
+                    at: cs.at,
+                    kinds: cs.kinds,
+                },
+                links: vec![],
             })
         }
         async fn put_record(&self, _: NewRecord) -> Result<RecordId, BackendError> {
@@ -565,13 +618,13 @@ mod tests {
             proposed_by: ActorId::new("a").unwrap_or_else(|_| unreachable!()),
             decided_by: ActorId::new("b").unwrap_or_else(|_| unreachable!()),
             at: 0,
+            kinds: vec![],
             add_facts: vec![],
             retract_facts: vec![],
-            type_changes: vec![],
-            claim_links: vec![],
-            revoke_links: vec![],
-            close_conflict: None,
-            require_no_open_conflict: vec![],
+            claims: vec![],
+            revokes: vec![],
+            resolve_conflicts: vec![],
+            guards: vec![],
         };
         let r = block_on(b.apply(cs, VersionNo(4)));
         assert_eq!(
