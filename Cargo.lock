@@ -542,6 +542,7 @@ dependencies = [
  "axum",
  "ontologic-core",
  "open",
+ "oxigraph",
  "tokio",
 ]
 
