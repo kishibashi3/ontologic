@@ -14,9 +14,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 open = "5"
 tokio = { version = "1", features = ["net", "rt"] }
 ontologic-core = { path = "../ontologic-core" }
-
-[dev-dependencies]
 oxigraph = { version = "0.5.14", features = ["rdf-12"] }
+sha2 = "0.11.3"
 
 [lints]
 workspace = true

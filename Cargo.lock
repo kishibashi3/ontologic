@@ -543,6 +543,7 @@ dependencies = [
  "ontologic-core",
  "open",
  "oxigraph",
+ "sha2",
  "tokio",
 ]
 
