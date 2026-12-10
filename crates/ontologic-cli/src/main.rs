@@ -1,6 +1,7 @@
 //! ontologic のコマンドライン。
 
 mod records;
+mod standard_vocabulary;
 mod web;
 
 use std::io::{self, Write};
@@ -11,7 +12,9 @@ const STANDARD_VOCABULARY: &[u8] = include_bytes!("../../../vocab/ontologic-pm.t
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--no-open"] {
-        return match web::serve(args.is_empty()) {
+        return match standard_vocabulary::initialize()
+            .and_then(|()| web::serve(args.is_empty()).map_err(Into::into))
+        {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("ontologic: {error}");
