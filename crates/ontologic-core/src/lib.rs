@@ -1,5 +1,8 @@
-//! ontologic のライブラリ。いまは作業場の確認用に版を返すだけで、製品の機能は無い。
+//! ontologic のライブラリ。
 
+mod issue_workflow;
+
+pub use issue_workflow::run_issue_workflow;
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。
 #[must_use]
 pub fn version() -> &'static str {
