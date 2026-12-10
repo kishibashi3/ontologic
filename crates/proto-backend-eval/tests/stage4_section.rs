@@ -148,3 +148,69 @@ fn measure_section_speed() {
         );
     }
 }
+
+fn median(mut v: Vec<std::time::Duration>) -> std::time::Duration {
+    v.sort();
+    v[v.len() / 2]
+}
+
+/// グラフ数と名寄せの測定（#38 の写し方の誤りの候補 2 件）。
+/// `cargo test --release -p proto-backend-eval --test stage4_section -- --ignored --nocapture measure_graphs_and_links`
+#[test]
+#[ignore = "測定用。件数が多く、debug ビルドでは遅い"]
+fn measure_graphs_and_links() {
+    for individuals in [2_500usize, 25_000, 250_000] {
+        // 1 グラフあたりの個体数を変える。位置ごとにグラフができる写し方では、小さいほど実態に近い
+        for per_graph in [1000usize, 10, 1] {
+            let p = Proto::new();
+            let t = std::time::Instant::now();
+            p.load_bulk_confirmed_with(individuals, per_graph).unwrap();
+            let load = t.elapsed();
+            let graphs = individuals.div_ceil(per_graph);
+            let sec = median(
+                (0..5)
+                    .map(|_| {
+                        let t = std::time::Instant::now();
+                        p.section_issues(None).unwrap();
+                        t.elapsed()
+                    })
+                    .collect(),
+            );
+            println!(
+                "MEASURE-GRAPHS facts={} per_graph={per_graph} graphs={graphs} load={load:?} section_median={sec:?}",
+                individuals * 4
+            );
+        }
+        // 接続を足して、union-find と断面の時間を測る
+        for links in [individuals / 100, individuals / 10] {
+            let p = Proto::new();
+            p.load_bulk_confirmed(individuals).unwrap();
+            let t = std::time::Instant::now();
+            p.load_bulk_links(individuals, links).unwrap();
+            let load = t.elapsed();
+            let mut n = 0;
+            let uf = median(
+                (0..5)
+                    .map(|_| {
+                        let t = std::time::Instant::now();
+                        n = p.identity_map().unwrap().len();
+                        t.elapsed()
+                    })
+                    .collect(),
+            );
+            let sec = median(
+                (0..5)
+                    .map(|_| {
+                        let t = std::time::Instant::now();
+                        p.section_issues(None).unwrap();
+                        t.elapsed()
+                    })
+                    .collect(),
+            );
+            println!(
+                "MEASURE-LINKS facts={} links={links} mapped={n} link_load={load:?} identity_map_median={uf:?} section_median={sec:?}",
+                individuals * 4
+            );
+        }
+    }
+}

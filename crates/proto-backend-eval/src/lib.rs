@@ -514,6 +514,17 @@ impl Proto {
     /// 速さの測定用。確定層に、およそ `individuals × 4` 件の事実を一括で入れる（版 1）。
     /// 個体の 1% は課題（担当者つき）。1,000 個体ごとに 1 グラフ。
     pub fn load_bulk_confirmed(&self, individuals: usize) -> Result<(), Error> {
+        self.load_bulk_confirmed_with(individuals, 1000)
+    }
+
+    /// `load_bulk_confirmed` の、1 グラフあたりの個体数を変えられる版。
+    /// 「記録＋位置」をグラフ名にする写し方では、位置ごとにグラフができる。
+    /// 位置あたりの個体が少ないほどグラフは増える（#38 の M-A の誤りの候補の測定用）。
+    pub fn load_bulk_confirmed_with(
+        &self,
+        individuals: usize,
+        per_graph: usize,
+    ) -> Result<(), Error> {
         let (v, ty, name, note) = (
             Literal::new_typed_literal("1", xsd::INTEGER),
             ont("Issue")?,
@@ -527,7 +538,7 @@ impl Proto {
         self.put_meta(&iri(&format!("{G}change/1"))?, "version", v.clone())?;
         let mut cur: Option<(usize, NamedNode)> = None;
         for i in 0..individuals {
-            let gi = i / 1000;
+            let gi = i / per_graph;
             if cur.as_ref().map(|c| c.0) != Some(gi) {
                 let g = iri(&format!("{G}confirmed/bulk{gi}"))?;
                 for (p, o) in [
@@ -567,6 +578,38 @@ impl Proto {
             ))?;
             let p = if is_issue { asg.clone() } else { rel.clone() };
             quads.push(Quad::new(s, p, other, gn));
+        }
+        let mut loader = self.store.bulk_loader();
+        loader.load_quads(quads).map_err(st)?;
+        loader.commit().map_err(st)
+    }
+
+    /// 速さの測定用。確定済みの接続を `links` 本、一括で入れる。
+    /// 接続は個体 `n{k*step+1}` と `n{k*step+2}` の組（`step` = 個体数 / `links` 以下）。
+    pub fn load_bulk_links(&self, individuals: usize, links: usize) -> Result<(), Error> {
+        let m = meta()?;
+        let (cls, a, b, status, conf) = (
+            ont("IdentityLink")?,
+            ont("a")?,
+            ont("b")?,
+            ont("status")?,
+            ont("Confirmed")?,
+        );
+        let step = (individuals / links.max(1)).max(3);
+        let mut quads = Vec::with_capacity(links * 4);
+        for k in 0..links {
+            let l = iri(&format!("{G}link/bulk{k}"))?;
+            let n = |d: usize| {
+                iri(&format!(
+                    "https://ontologic.example/ex#n{}",
+                    (k * step + d) % individuals
+                ))
+            };
+            let gn = GraphName::NamedNode(m.clone());
+            quads.push(Quad::new(l.clone(), rdf::TYPE, cls.clone(), gn.clone()));
+            quads.push(Quad::new(l.clone(), a.clone(), n(1)?, gn.clone()));
+            quads.push(Quad::new(l.clone(), b.clone(), n(2)?, gn.clone()));
+            quads.push(Quad::new(l, status.clone(), conf.clone(), gn));
         }
         let mut loader = self.store.bulk_loader();
         loader.load_quads(quads).map_err(st)?;
