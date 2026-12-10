@@ -55,6 +55,7 @@
 | [0010](0010-norm-core-separated.md) | 所有者だけが変える条項を根の `CLAUDE.md` の「規範の核」の節に分け、根の `CLAUDE.md` 全体の変更を所有者に限る。緩める改訂の判定に頼らない | 採用 |
 | [0011](0011-rust-workspace-lints.md) | Rust の作業場の lint の値（`expect_used` も禁止）と CI の組み立て（検査ごとの job、外部の action は checkout のみ） | 採用 |
 | [0012](0012-self-contained-revision.md) | 規範の改訂の PR に付随作業をすべて含め、merge の後の実行を tag 1 件に限る。規則の実行は改訂でないとし、一覧を閉じる | 採用 |
+| [0013](0013-library-api-boundary.md) | 語彙ストアの API は検査をライブラリ層に集め、バックエンドは原子的な `apply` と版つきの読み取りだけを持つ | 採用 |
 
 ---
 
