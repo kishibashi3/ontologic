@@ -58,8 +58,18 @@ pub struct Source<'a> {
 pub struct IssueRow {
     pub issue: String,
     pub title: String,
-    /// 担当者の代表。`ont:NoRecord` のときは `None`（断面では「記録なし」と出す）
-    pub assignee: Option<String>,
+    pub assignee: Assignee,
+}
+
+/// 断面の担当者。「記録なし」（欠落を確かめた）と「担当の事実が無い」は別に出す。
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum Assignee {
+    /// 担当者の代表（名寄せ後）
+    Is(String),
+    /// `ont:NoRecord`。記録を探したが担当の記録が無いと確かめた
+    NoRecord,
+    /// 担当の三つ組が確定層に無い（確かめてもいない）
+    Unstated,
 }
 
 pub struct Proto {
@@ -454,7 +464,7 @@ impl Proto {
             title = ont("title")?.as_str(),
             asg = ont("assignee")?.as_str(),
         );
-        let ids = self.identity_map()?;
+        let ids = self.identity_map_at(Some(n))?;
         let canon = |t: &Term| -> Option<String> {
             match t {
                 Term::NamedNode(n) => Some(
@@ -472,7 +482,11 @@ impl Proto {
                 continue;
             };
             let Some(issue) = canon(i) else { continue };
-            let assignee = r[2].as_ref().and_then(canon).filter(|a| *a != no_record);
+            let assignee = match r[2].as_ref() {
+                None => Assignee::Unstated,
+                Some(Term::NamedNode(a)) if a.as_str() == no_record => Assignee::NoRecord,
+                Some(a) => canon(a).map_or(Assignee::Unstated, Assignee::Is),
+            };
             rows.push(IssueRow {
                 issue,
                 title: t.value().to_owned(),
@@ -484,13 +498,22 @@ impl Proto {
         Ok(rows)
     }
 
-    /// 確定層だけを N-Quads に書き出す。
-    pub fn export_confirmed_nquads(&self) -> Result<Vec<u8>, Error> {
+    /// 版 `version`（`None` は現在）の時点で効いている確定層を、N-Quads に書き出す。
+    /// 取り下げ済み・まだ確定していないグラフは含めない。グラフの素性（`g:meta` の記録・位置・
+    /// 版の窓・提案者・承認者）も一緒に出す。
+    pub fn export_confirmed_nquads(&self, version: Option<u64>) -> Result<Vec<u8>, Error> {
+        let n = match version {
+            Some(v) => v,
+            None => self.version()?,
+        };
         let q = format!(
-            "SELECT ?g WHERE {{ GRAPH {} {{ ?g <{}> <{}> }} }}",
-            meta()?,
-            ont("layer")?.as_str(),
-            ont("Confirmed")?.as_str()
+            "SELECT ?g WHERE {{ GRAPH {m} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v . OPTIONAL {{ ?g <{retr}> ?r }}
+                           FILTER(?v <= {n} && (!BOUND(?r) || ?r > {n})) }} }}",
+            m = meta()?,
+            layer = ont("layer")?.as_str(),
+            conf = ont("Confirmed")?.as_str(),
+            intro = ont("introducedIn")?.as_str(),
+            retr = ont("retractedIn")?.as_str(),
         );
         let tmp = Store::new().map_err(st)?;
         for r in self.select(&q)? {
@@ -504,11 +527,36 @@ impl Proto {
             {
                 tmp.insert(&quad.map_err(st)?).map_err(st)?;
             }
+            let mg = GraphName::NamedNode(meta()?);
+            let subj: NamedOrBlankNode = g.clone().into();
+            for quad in
+                self.store
+                    .quads_for_pattern(Some((&subj).into()), None, None, Some((&mg).into()))
+            {
+                tmp.insert(&quad.map_err(st)?).map_err(st)?;
+            }
         }
         let mut out = Vec::new();
         tmp.dump_to_writer(RdfFormat::NQuads, &mut out)
             .map_err(st)?;
         Ok(out)
+    }
+
+    /// 提案グラフから確定した先のグラフ（`confirm` が作った、版つきの名前）を返す。
+    pub fn confirmed_graphs(&self, proposal: &NamedNode) -> Result<Vec<NamedNode>, Error> {
+        let q = format!(
+            "SELECT ?g WHERE {{ GRAPH {} {{ ?g <{}> {proposal} }} }}",
+            meta()?,
+            ont("confirmedFrom")?.as_str()
+        );
+        Ok(self
+            .select(&q)?
+            .into_iter()
+            .filter_map(|r| match r.first() {
+                Some(Some(Term::NamedNode(n))) => Some(n.clone()),
+                _ => None,
+            })
+            .collect())
     }
 
     /// 速さの測定用。確定層に、およそ `individuals × 4` 件の事実を一括で入れる（版 1）。
@@ -596,7 +644,7 @@ impl Proto {
             ont("Confirmed")?,
         );
         let step = (individuals / links.max(1)).max(3);
-        let mut quads = Vec::with_capacity(links * 4);
+        let mut quads = Vec::with_capacity(links * 5);
         for k in 0..links {
             let l = iri(&format!("{G}link/bulk{k}"))?;
             let n = |d: usize| {
@@ -609,7 +657,18 @@ impl Proto {
             quads.push(Quad::new(l.clone(), rdf::TYPE, cls.clone(), gn.clone()));
             quads.push(Quad::new(l.clone(), a.clone(), n(1)?, gn.clone()));
             quads.push(Quad::new(l.clone(), b.clone(), n(2)?, gn.clone()));
-            quads.push(Quad::new(l, status.clone(), conf.clone(), gn));
+            quads.push(Quad::new(
+                l.clone(),
+                status.clone(),
+                conf.clone(),
+                gn.clone(),
+            ));
+            quads.push(Quad::new(
+                l,
+                ont("introducedIn")?,
+                Literal::new_typed_literal("1", xsd::INTEGER),
+                gn,
+            ));
         }
         let mut loader = self.store.bulk_loader();
         loader.load_quads(quads).map_err(st)?;
@@ -669,15 +728,17 @@ impl Proto {
         self.put_meta(link, "decidedBy", appr)?;
         self.put_meta(
             link,
-            "confirmedIn",
+            "introducedIn",
             Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
         )?;
         Ok(v)
     }
 
     /// 接続を取り消す。`Proposed` か `Confirmed` の接続だけが対象。消さず、状態を `Revoked` にして、
-    /// 取り消しの根拠と主体を足す。
-    pub fn link_revoke(&self, link: &NamedNode, by: &str, basis: &str) -> Result<(), Error> {
+    /// 取り消しの根拠と主体を足す。確定していた接続の取り消しは Change を通り、版が 1 つ進んで
+    /// `retractedIn` に残る（過去の版の断面は変わらない）。`by` が承認者になる。
+    /// 返り値は取り消し後の版（提案中の接続の取り消しは版を進めない）。
+    pub fn link_revoke(&self, link: &NamedNode, by: &str, basis: &str) -> Result<u64, Error> {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
@@ -685,9 +746,23 @@ impl Proto {
         if !self.is_in(link, "IdentityLink", &["Proposed", "Confirmed"])? {
             return Err(Error::NotFound);
         }
+        let was_confirmed = self.is_in(link, "IdentityLink", &["Confirmed"])?;
+        let v = if was_confirmed {
+            let (change, v) = self.new_change(by.as_str())?;
+            self.put_meta(&change, "retracts", link.clone())?;
+            self.put_meta(
+                link,
+                "retractedIn",
+                Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
+            )?;
+            v
+        } else {
+            self.version()?
+        };
         self.set_meta(link, "status", ont("Revoked")?)?;
         self.put_meta(link, "revokedBy", by)?;
-        self.put_meta(link, "revokeBasis", Literal::new_simple_literal(basis))
+        self.put_meta(link, "revokeBasis", Literal::new_simple_literal(basis))?;
+        Ok(v)
     }
 
     // ---- 衝突 ----
@@ -739,16 +814,28 @@ impl Proto {
         Ok(!self.select(&q)?.is_empty())
     }
 
-    /// 確定していて取り消されていない接続から、個体の代表（辞書順で最小）を引く表を作る。
+    /// 現在の版で効いている接続から、個体の代表（辞書順で最小）を引く表を作る。
     pub fn identity_map(&self) -> Result<HashMap<String, String>, Error> {
+        self.identity_map_at(None)
+    }
+
+    /// 版 `version`（`None` は現在）の時点で効いている接続（`introducedIn ≤ N < retractedIn`）だけから、
+    /// 個体の代表（辞書順で最小）を引く表を作る。
+    pub fn identity_map_at(&self, version: Option<u64>) -> Result<HashMap<String, String>, Error> {
+        let n = match version {
+            Some(v) => v,
+            None => self.version()?,
+        };
         let q = format!(
-            "SELECT ?a ?b WHERE {{ GRAPH {} {{ ?l a <{}> ; <{}> ?a ; <{}> ?b ; <{}> <{}> }} }}",
-            meta()?,
-            ont("IdentityLink")?.as_str(),
-            ont("a")?.as_str(),
-            ont("b")?.as_str(),
-            ont("status")?.as_str(),
-            ont("Confirmed")?.as_str()
+            "SELECT ?a ?b WHERE {{ GRAPH {m} {{ ?l a <{cls}> ; <{a}> ?a ; <{b}> ?b ; <{intro}> ?v .
+                 OPTIONAL {{ ?l <{retr}> ?r }}
+                 FILTER(?v <= {n} && (!BOUND(?r) || ?r > {n})) }} }}",
+            m = meta()?,
+            cls = ont("IdentityLink")?.as_str(),
+            a = ont("a")?.as_str(),
+            b = ont("b")?.as_str(),
+            intro = ont("introducedIn")?.as_str(),
+            retr = ont("retractedIn")?.as_str(),
         );
         let mut parent: HashMap<String, String> = HashMap::new();
         fn find(parent: &mut HashMap<String, String>, x: &str) -> String {

@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use oxigraph::io::RdfFormat;
 use oxigraph::store::Store;
-use proto_backend_eval::{IssueRow, Proto};
+use proto_backend_eval::{Assignee, IssueRow, Proto};
 
 fn confirmed_seed() -> (Proto, Vec<oxigraph::model::NamedNode>) {
     let p = Proto::new();
@@ -19,7 +19,7 @@ fn row(issue: &str, title: &str, who: &str) -> IssueRow {
     IssueRow {
         issue: ex(issue),
         title: title.into(),
-        assignee: Some(ex(who)),
+        assignee: Assignee::Is(ex(who)),
     }
 }
 
@@ -56,11 +56,11 @@ fn section_follows_links_and_revocation() {
     let rows = p.section_issues(None).unwrap();
     assert!(
         rows.iter()
-            .all(|r| r.assignee.as_deref() == Some(ex("tanakaA").as_str()))
+            .all(|r| r.assignee == Assignee::Is(ex("tanakaA")))
     );
     p.link_revoke(&l, &ex("bob"), "誤記").unwrap();
     let rows = p.section_issues(None).unwrap();
-    assert_eq!(rows[1].assignee.as_deref(), Some(ex("tanakaB").as_str()));
+    assert_eq!(rows[1].assignee, Assignee::Is(ex("tanakaB")));
 }
 
 #[test]
@@ -101,15 +101,13 @@ fn section_shows_no_record_and_respects_version() {
         IssueRow {
             issue: ex("issue3"),
             title: "担当未定".into(),
-            assignee: None
+            assignee: Assignee::NoRecord
         }
     ); // 「記録なし」
     // 版 1 の断面は、その時点のまま（遡って書き換わらない）
     assert_eq!(p.section_issues(Some(1)).unwrap().len(), 2);
     // 取り下げると、版 3 の断面から外れる。版 2 の断面は残る
-    let g2 =
-        oxigraph::model::NamedNode::new(gs[0].as_str().replacen("/proposal/", "/confirmed/", 1))
-            .unwrap();
+    let g2 = p.confirmed_graphs(&gs[0]).unwrap().remove(0);
     assert_eq!(p.retract(&g2, &ex("alice"), &ex("bob")).unwrap(), 3);
     assert_eq!(p.section_issues(Some(3)).unwrap().len(), 2);
     assert_eq!(p.section_issues(Some(2)).unwrap().len(), 3);
@@ -118,10 +116,136 @@ fn section_shows_no_record_and_respects_version() {
 #[test]
 fn confirmed_layer_exports_and_reads_back() {
     let (p, _) = confirmed_seed();
-    let bytes = p.export_confirmed_nquads().unwrap();
+    let bytes = p.export_confirmed_nquads(None).unwrap();
     let back = Store::new().unwrap();
     back.load_from_slice(RdfFormat::NQuads, &bytes).unwrap();
-    assert_eq!(back.len().unwrap(), 10); // 確定した事実 10 件。提案層や管理グラフは出ない
+    // 確定した事実 10 件。提案層のグラフは出ない。グラフの素性（g:meta）は一緒に出る
+    let (meta, facts): (Vec<_>, Vec<_>) = back
+        .iter()
+        .map(Result::unwrap)
+        .partition(|q| q.graph_name.to_string().ends_with("/meta>"));
+    assert_eq!(facts.len(), 10, "{facts:?}");
+    assert!(!meta.is_empty());
+    assert!(
+        facts
+            .iter()
+            .all(|q| q.graph_name.to_string().contains("/confirmed/"))
+    );
+}
+
+#[test]
+fn export_excludes_retracted_and_follows_version() {
+    let (p, gs) = confirmed_seed(); // 版 1
+    let g2 = p.confirmed_graphs(&gs[0]).unwrap().remove(0);
+    let before = p.export_confirmed_nquads(None).unwrap();
+    p.retract(&g2, &ex("alice"), &ex("bob")).unwrap(); // 版 2
+    let after = p.export_confirmed_nquads(None).unwrap();
+    assert!(after.len() < before.len());
+    assert!(!String::from_utf8(after).unwrap().contains(g2.as_str()));
+    // 版 1 を指せば、取り下げ前の書き出しが戻る
+    let v1 = String::from_utf8(p.export_confirmed_nquads(Some(1)).unwrap()).unwrap();
+    assert!(v1.contains(g2.as_str()));
+}
+
+/// 確定 v1 → 取り下げ v2 → 同じ記録・位置で再提案して確定 v3。過去の版の断面が崩れない。
+#[test]
+fn reconfirm_keeps_past_sections() {
+    let p = Proto::new();
+    p.add_record(&ex("minutes-a")).unwrap();
+    let propose = |issue: &str, title: &'static str| {
+        p.propose(
+            &proto_backend_eval::Source {
+                record: &ex("minutes-a"),
+                location: "p.1",
+            },
+            &ex("llm-a"),
+            &[
+                proto_backend_eval::Fact {
+                    s: &ex(issue),
+                    p: RDF_TYPE,
+                    o: proto_backend_eval::Obj::Iri(&ont("Issue")),
+                },
+                proto_backend_eval::Fact {
+                    s: &ex(issue),
+                    p: &ont("title"),
+                    o: proto_backend_eval::Obj::Lit(title),
+                },
+            ],
+        )
+        .unwrap()
+    };
+    let g1 = propose("i1", "一つ目");
+    assert_eq!(p.confirm(std::slice::from_ref(&g1), &ex("bob")).unwrap(), 1);
+    let c1 = p.confirmed_graphs(&g1).unwrap().remove(0);
+    assert_eq!(p.retract(&c1, &ex("alice"), &ex("bob")).unwrap(), 2);
+    let g2 = propose("i2", "二つ目");
+    assert_eq!(p.confirm(&[g2], &ex("bob")).unwrap(), 3);
+    let titles = |v: Option<u64>| -> Vec<String> {
+        p.section_issues(v)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.title)
+            .collect()
+    };
+    assert_eq!(titles(Some(1)), ["一つ目"]);
+    assert!(titles(Some(2)).is_empty());
+    assert_eq!(titles(Some(3)), ["二つ目"]);
+    assert_eq!(titles(None), ["二つ目"]);
+}
+
+/// 接続の確定・取り消しは、過去の版の断面を変えない。
+#[test]
+fn link_changes_do_not_rewrite_past_sections() {
+    let (p, _) = confirmed_seed(); // 版 1
+    let l = p
+        .link_propose(
+            &ex("tanakaA"),
+            &ex("tanakaB"),
+            "社員番号が一致",
+            &ex("alice"),
+        )
+        .unwrap();
+    assert_eq!(p.link_confirm(&l, &ex("bob")).unwrap(), 2);
+    let a = |v| p.section_issues(Some(v)).unwrap()[1].assignee.clone();
+    assert_eq!(a(1), Assignee::Is(ex("tanakaB"))); // 版 1 は接続の前
+    assert_eq!(a(2), Assignee::Is(ex("tanakaA")));
+    assert_eq!(p.link_revoke(&l, &ex("bob"), "誤記").unwrap(), 3);
+    assert_eq!(a(1), Assignee::Is(ex("tanakaB")));
+    assert_eq!(a(2), Assignee::Is(ex("tanakaA"))); // 取り消しても版 2 は変わらない
+    assert_eq!(a(3), Assignee::Is(ex("tanakaB")));
+}
+
+/// 「記録なし」と「担当の事実が無い」は別に出る。
+#[test]
+fn unstated_assignee_differs_from_no_record() {
+    let p = Proto::new();
+    p.add_record(&ex("minutes-a")).unwrap();
+    let g = p
+        .propose(
+            &proto_backend_eval::Source {
+                record: &ex("minutes-a"),
+                location: "p.1",
+            },
+            &ex("llm-a"),
+            &[
+                proto_backend_eval::Fact {
+                    s: &ex("i1"),
+                    p: RDF_TYPE,
+                    o: proto_backend_eval::Obj::Iri(&ont("Issue")),
+                },
+                proto_backend_eval::Fact {
+                    s: &ex("i1"),
+                    p: &ont("title"),
+                    o: proto_backend_eval::Obj::Lit("担当の事実なし"),
+                },
+            ],
+        )
+        .unwrap();
+    p.confirm(&[g], &ex("bob")).unwrap();
+    assert_eq!(
+        p.section_issues(None).unwrap()[0].assignee,
+        Assignee::Unstated
+    );
 }
 
 /// 速さの測定。`cargo test --release -p proto-backend-eval -- --ignored --nocapture`
