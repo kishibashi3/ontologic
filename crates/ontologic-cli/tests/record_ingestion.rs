@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -121,10 +121,22 @@ fn rebuild_recovers_all_paths_and_locations_from_the_store() -> Result<(), Reade
         include_bytes!("fixtures/records/example.xlsx"),
     )?;
     let first = workspace.run(&["ingest", "state", "input"], true)?;
-    assert_eq!(first["records"][1]["id"], first["records"][3]["id"]);
-    let id = first["records"][1]["id"]
-        .as_str()
-        .ok_or("記録 ID がありません")?;
+    let records = first["records"]
+        .as_array()
+        .ok_or("記録が配列ではありません")?;
+    let id_at = |path: &str| {
+        records
+            .iter()
+            .find(|record| {
+                record["origin"]
+                    .as_str()
+                    .is_some_and(|origin| Path::new(origin).ends_with(path))
+            })
+            .and_then(|record| record["id"].as_str())
+            .ok_or("指定したパスの記録 ID がありません")
+    };
+    let id = id_at("input/first.txt")?;
+    assert_eq!(id, id_at("input/nested/alias.md")?);
 
     fs::write(input.join("first.txt"), b"new needle\n")?;
     workspace.run(&["ingest", "state", "input"], true)?;
