@@ -58,7 +58,13 @@
 | [0013](0013-library-api-boundary.md) | 語彙ストアの API は検査をライブラリ層に集め、バックエンドは原子的な `apply` と版つきの読み取りだけを持つ | 採用 |
 | [0014](0014-cli-issue-storage.md) | CLI の原文、事実の出典、確定版を Oxigraph に保存する | 採用 |
 | [0015](0015-embedded-dashboard.md) | 案件ダッシュボードをバイナリに埋め込み、ループバックで配信する | 採用 |
+| [0016](0016-pm-vocabulary-license.md) | 標準語彙のライセンス | 採用 |
+| [0017](0017-pm-vocabulary-namespace.md) | 標準語彙の名前空間 | 採用 |
+| [0018](0018-pm-vocabulary-properties.md) | 標準語彙の関係 | 採用 |
+| [0019](0019-pm-vocabulary-rdfs.md) | 標準語彙の RDFS 表現 | 採用 |
 
 ---
 
 読み手: この repo の設計の経緯を辿る人と、判断を記録する人（エンジニア）。
+
+@codex-coder [bridge-codex2] (operator-supervised)
