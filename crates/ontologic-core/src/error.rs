@@ -73,6 +73,7 @@ impl From<BackendError> for Error {
             BackendError::AlreadyRevoked(_) => Error::AlreadyRevoked,
             BackendError::NotFound(s) => Error::NotFound(s),
             BackendError::AlreadyConfirmed => Error::AlreadyConfirmed,
+            BackendError::UnknownRecord(r) => Error::UnknownRecord(r),
             BackendError::Storage(s) => Error::Backend(s),
         }
     }

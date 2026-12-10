@@ -122,6 +122,8 @@ pub enum BackendError {
     NotFound(String),
     /// 同じ `FactKey` の有効な行がすでにある（契約 7）。
     AlreadyConfirmed,
+    /// 候補の出典の記録が、このバックエンドに登録されていない（規範の核 第 3 項）。
+    UnknownRecord(RecordId),
     /// 保存先の失敗。
     Storage(String),
 }
@@ -134,6 +136,7 @@ impl fmt::Display for BackendError {
             }
             Self::ProposalNotOpen(id) => write!(f, "提案 {} は Open ではありません", id.0),
             Self::ConflictState(id) => write!(f, "衝突 {} の状態が合いません", id.0),
+            Self::UnknownRecord(r) => write!(f, "記録 {} は登録されていません", r.as_str()),
             Self::OpenConflict(t) => write!(f, "対象に開いた衝突があります: {t:?}"),
             Self::AlreadyRevoked(id) => write!(f, "接続 {} はすでに取り消し済みです", id.0),
             Self::NotFound(what) => write!(f, "見つかりません: {what}"),

@@ -27,8 +27,8 @@ use crate::backend::{
     Record, ResolutionRecord,
 };
 use crate::model::{
-    ActorId, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal, Location,
-    Namespace, ProposalId, RecordId, Term, VersionNo, pct,
+    ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
+    Location, Namespace, ProposalId, RecordId, Term, VersionNo, pct,
 };
 use crate::wire;
 
@@ -637,11 +637,39 @@ impl OxigraphBackend {
             return Err(BackendError::ProposalNotOpen(cs.proposal));
         }
 
-        // 前提: 開いた衝突が無いこと（契約 9）
+        // 出典の記録がこのストアに登録済みであること（規範の核 第 3 項。別のストアが発行した `Source` を通さない）
+        let sources = cs
+            .add_facts
+            .iter()
+            .map(Fact::source)
+            .chain(cs.retract_facts.iter().map(|r| &r.basis))
+            .chain(
+                cs.claims
+                    .iter()
+                    .map(|l| &l.basis)
+                    .chain(cs.revokes.iter().map(|r| &r.basis))
+                    .filter_map(|b| match b {
+                        Basis::Source(s) => Some(s),
+                        Basis::Statement(_) => None,
+                    }),
+            );
+        for s in sources {
+            if !self.exists(&node("record", &hex(s.record().as_str().as_bytes())))? {
+                return Err(BackendError::UnknownRecord(s.record().clone()));
+            }
+        }
+
+        // 前提: 開いた衝突が無いこと（契約 9）。この提案で閉じる衝突は数えない（取り消しが自分の衝突で止まらないように）
         if !cs.guards.is_empty() {
+            let closing: Vec<String> = cs
+                .resolve_conflicts
+                .iter()
+                .map(|(c, _)| node("conflict", &c.0.to_string()).as_str().to_string())
+                .collect();
             let open: Vec<(String, String)> = self
                 .nodes_with("status", "open")?
                 .iter()
+                .filter(|n| !closing.iter().any(|c| c == n.as_str()))
                 .map(|n| {
                     Ok((
                         self.get(n, "target")?.unwrap_or_default(),
