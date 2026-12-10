@@ -52,6 +52,22 @@ cargo build --locked --release -p ontologic-cli
 - 断面は描画時にライブ生成し、保存しない（発行した断面だけを記録として固定する）
 - 型は PMBOK 由来の標準セットを同梱して決め売りする。標準語彙は翻訳の端点として置く
 
+## 記録の取り込みと全文検索
+
+同じ保存先を各コマンドに指定します。取り込みは指定ディレクトリ配下の
+UTF-8 テキスト、Markdown、PDF の埋め込みテキスト、表計算（XLS、XLSX、XLSM、XLSB、ODS）を対象にします。
+
+```sh
+ontologic record ingest /path/to/state /path/to/documents
+ontologic record list /path/to/state
+ontologic record search /path/to/state '会議資料'
+ontologic record source /path/to/state '<検索結果の id>' '<検索結果の location>'
+```
+
+検索は行、PDF のページ、表計算のセルごとの部分一致です。取り込み結果の
+`failures` に読み込めなかったファイルがある場合も、読み込めた記録は検索できます。
+ファイルを更新して再度取り込むと、以前の原文と位置は出典から参照できます。
+
 ## 未決定
 
 - 名称（第一候補：Ontologic）

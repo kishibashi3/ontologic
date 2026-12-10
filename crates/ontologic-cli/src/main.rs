@@ -1,5 +1,6 @@
 //! ontologic のコマンドライン。
 
+mod records;
 mod web;
 
 use std::io::{self, Write};
@@ -25,6 +26,28 @@ fn main() -> ExitCode {
     if args == ["--print-standard-vocabulary"] {
         return match io::stdout().lock().write_all(STANDARD_VOCABULARY) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ontologic: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some((command, rest)) = args.split_first()
+        && command == "record"
+    {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(Into::into)
+            .and_then(|runtime| runtime.block_on(records::run(rest)));
+        return match result {
+            Ok((output, complete)) => {
+                println!("{output}");
+                if complete {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
             Err(error) => {
                 eprintln!("ontologic: {error}");
                 ExitCode::FAILURE

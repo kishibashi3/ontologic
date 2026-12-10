@@ -1,0 +1,94 @@
+use std::fs;
+use std::path::Path;
+
+use ontologic_core::{
+    Store,
+    model::{Location, RecordId},
+    record_readers::{ReaderError, RecordReaders},
+    records::{IndexedRecord, RecordIndex},
+};
+use serde_json::{Value, json};
+
+pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
+    let (command, state, extra) = match args {
+        [command, state, extra @ ..] => (command.as_str(), Path::new(state), extra),
+        _ => return Err(usage().into()),
+    };
+    let index_path = state.join("records.sqlite3");
+    let store_path = state.join("vocabulary");
+    match (command, extra) {
+        ("ingest", [directory]) => {
+            fs::create_dir_all(state)?;
+            let store = Store::open(store_path)?;
+            let mut index = RecordIndex::open(index_path)?;
+            let report = index
+                .ingest(&store, Path::new(directory), &RecordReaders::default())
+                .await?;
+            let records: Vec<_> = report.records.iter().map(record_json).collect();
+            let failures: Vec<_> = report.failures.iter().map(|(path, error)| {
+                json!({"path": path.to_string_lossy(), "error": error.to_string()})
+            }).collect();
+            Ok((
+                json!({"records": records, "failures": failures}),
+                failures.is_empty(),
+            ))
+        }
+        ("list", []) => {
+            let index = existing_index(&index_path)?;
+            let records: Vec<_> = index.list()?.iter().map(record_json).collect();
+            Ok((json!(records), true))
+        }
+        ("search", [query]) => {
+            let index = existing_index(&index_path)?;
+            let hits: Vec<_> = index
+                .search(query)?
+                .into_iter()
+                .map(|hit| {
+                    json!({
+                        "id": hit.record.id.as_str(),
+                        "origin": hit.record.origin,
+                        "location": hit.part.location.as_str(),
+                        "text": hit.part.text,
+                    })
+                })
+                .collect();
+            Ok((json!(hits), true))
+        }
+        ("source", [id, location]) => {
+            let index = existing_index(&index_path)?;
+            let store = Store::open(store_path)?;
+            let source = store
+                .source(&RecordId::new(id)?, Location::new(location)?)
+                .await?;
+            let record = store.record(source.record()).await?;
+            Ok((
+                json!({
+                    "id": source.record().as_str(),
+                    "origin": record.origin,
+                    "location": source.location().as_str(),
+                    "text": index.text_at(&source)?,
+                }),
+                true,
+            ))
+        }
+        _ => Err(usage().into()),
+    }
+}
+
+fn existing_index(path: &Path) -> Result<RecordIndex, ReaderError> {
+    if !path.is_file() {
+        return Err(format!("記録の索引が見つかりません ({})", path.display()).into());
+    }
+    Ok(RecordIndex::open(path)?)
+}
+
+fn record_json(record: &IndexedRecord) -> Value {
+    json!({"id": record.id.as_str(), "origin": record.origin})
+}
+
+fn usage() -> &'static str {
+    "ontologic record ingest <state-dir> <directory>\n\
+     ontologic record list <state-dir>\n\
+     ontologic record search <state-dir> <text>\n\
+     ontologic record source <state-dir> <id> <location>"
+}
