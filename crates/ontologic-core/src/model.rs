@@ -290,6 +290,9 @@ impl FactKey {
 }
 
 /// 根拠。出典、または説明。
+///
+/// `Statement` の variant は直接作れるので、空の説明も作れる。空は `confirm` の検査 3 で `EmptyBasis` として拒む。
+/// `Basis::statement` は空を拒む便宜の構築関数で、検査の代わりではない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Basis {
     Source(Source),

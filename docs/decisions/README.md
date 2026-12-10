@@ -57,6 +57,7 @@
 | [0012](0012-self-contained-revision.md) | 規範の改訂の PR に付随作業をすべて含め、merge の後の実行を tag 1 件に限る。規則の実行は改訂でないとし、一覧を閉じる | 採用 |
 | [0013](0013-library-api-boundary.md) | 語彙ストアの API は検査をライブラリ層に集め、バックエンドは原子的な `apply` と版つきの読み取りだけを持つ | 採用 |
 | [0014](0014-cli-issue-storage.md) | CLI の原文、事実の出典、確定版を Oxigraph に保存する | 採用 |
+| [0020](0020-conflict-assess-and-reassess.md) | 衝突の方針の呼び出しを 1 回にし、提案の作成と結び付けを 1 回の呼び出しにする | 採用 |
 
 ---
 
