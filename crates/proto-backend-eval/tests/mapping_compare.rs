@@ -141,11 +141,15 @@ fn time(f: &dyn Fn()) -> std::time::Duration {
 #[ignore = "測定用"]
 fn measure_mappings() {
     let only: Option<usize> = std::env::var("MEASURE_FACTS").ok().and_then(|s| s.parse().ok());
+    let only_pos: Option<usize> = std::env::var("MEASURE_POS").ok().and_then(|s| s.parse().ok());
     for facts in [100_000usize, 1_000_000] {
         if only.is_some_and(|o| o != facts) {
             continue;
         }
         for pos_facts in [40usize, 4, 1] {
+            if only_pos.is_some_and(|o| o != pos_facts) {
+                continue;
+            }
             for m in ALL {
                 if m == Mapping::Meta && pos_facts == 1 {
                     continue; // 個体単位の位置しか持てない
