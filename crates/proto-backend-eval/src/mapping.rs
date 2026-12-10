@@ -129,7 +129,12 @@ pub fn load(p: &Proto, m: Mapping, sh: &Shape) -> Result<(), Error> {
                     _ => iri(&format!("{G}confirmed/r{r}"))?,
                 };
                 let rec = iri(&format!("https://ontologic.example/ex#rec{r}"))?;
-                q.push(Quad::new(g.clone(), layer.clone(), conf.clone(), gm.clone()));
+                q.push(Quad::new(
+                    g.clone(),
+                    layer.clone(),
+                    conf.clone(),
+                    gm.clone(),
+                ));
                 q.push(Quad::new(g.clone(), rec_p.clone(), rec, gm.clone()));
                 if m != Mapping::StarVer {
                     q.push(Quad::new(g.clone(), intro.clone(), ver_lit(v), gm.clone()));
@@ -455,13 +460,20 @@ pub fn cap_retract(
             // 記録名は、事実を含むグラフから引く
             let qs: Vec<_> = pr
                 .store
-                .quads_for_pattern(Some((&NamedOrBlankNode::from(sn.clone())).into()), None, None, None)
+                .quads_for_pattern(
+                    Some((&NamedOrBlankNode::from(sn.clone())).into()),
+                    None,
+                    None,
+                    None,
+                )
                 .collect::<Result<_, _>>()
                 .map_err(st)?;
             let g = qs
                 .iter()
                 .find_map(|q| match &q.graph_name {
-                    GraphName::NamedNode(g) if g.as_str().contains("/confirmed/") => Some(g.clone()),
+                    GraphName::NamedNode(g) if g.as_str().contains("/confirmed/") => {
+                        Some(g.clone())
+                    }
                     _ => None,
                 })
                 .ok_or(Error::NotFound)?;
@@ -476,12 +488,19 @@ pub fn cap_retract(
     let target = Quad::new(sn.clone(), pn.clone(), on.clone(), GraphName::DefaultGraph);
     let mut found: Option<NamedNode> = None;
     for g in pr.store.named_graphs() {
-        let Ok(NamedOrBlankNode::NamedNode(g)) = g else { continue };
+        let Ok(NamedOrBlankNode::NamedNode(g)) = g else {
+            continue;
+        };
         if !g.as_str().contains("/confirmed/") {
             continue;
         }
         let gn = GraphName::NamedNode(g.clone());
-        let q = Quad::new(target.subject.clone(), target.predicate.clone(), target.object.clone(), gn);
+        let q = Quad::new(
+            target.subject.clone(),
+            target.predicate.clone(),
+            target.object.clone(),
+            gn,
+        );
         if pr.store.contains(&q).map_err(st)? {
             found = Some(g);
             break;
@@ -496,7 +515,11 @@ pub fn cap_retract(
         .map_err(st)?;
     let others: Vec<Quad> = others
         .into_iter()
-        .filter(|q| !(q.subject == sn.clone().into() && q.predicate == pn && q.object == Term::from(on.clone())))
+        .filter(|q| {
+            !(q.subject == sn.clone().into()
+                && q.predicate == pn
+                && q.object == Term::from(on.clone()))
+        })
         .collect();
     let mut touched = 1;
     pr.store

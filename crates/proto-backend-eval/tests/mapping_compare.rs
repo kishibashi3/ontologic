@@ -97,7 +97,10 @@ fn roundtrip_small() {
         )
         .unwrap();
         let (n, nq, jl) = roundtrip_counts(&p).unwrap();
-        println!("ROUNDTRIP {} quads={n} nquads={nq:?} jsonld={jl:?}", m.name());
+        println!(
+            "ROUNDTRIP {} quads={n} nquads={nq:?} jsonld={jl:?}",
+            m.name()
+        );
         assert_eq!(nq, Ok(n), "{m:?}");
     }
 }
@@ -140,8 +143,12 @@ fn time(f: &dyn Fn()) -> std::time::Duration {
 #[test]
 #[ignore = "測定用"]
 fn measure_mappings() {
-    let only: Option<usize> = std::env::var("MEASURE_FACTS").ok().and_then(|s| s.parse().ok());
-    let only_pos: Option<usize> = std::env::var("MEASURE_POS").ok().and_then(|s| s.parse().ok());
+    let only: Option<usize> = std::env::var("MEASURE_FACTS")
+        .ok()
+        .and_then(|s| s.parse().ok());
+    let only_pos: Option<usize> = std::env::var("MEASURE_POS")
+        .ok()
+        .and_then(|s| s.parse().ok());
     for facts in [100_000usize, 1_000_000] {
         if only.is_some_and(|o| o != facts) {
             continue;
