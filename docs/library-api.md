@@ -150,6 +150,7 @@ impl Store {
     // 衝突（§8）
     pub fn open_conflict(&self, c: NewConflict) -> Result<ConflictId, Error>;
     pub fn resolve_conflict(&self, id: ConflictId, by: &Approver, r: Resolution) -> Result<(), Error>;
+    pub fn reassess(&self, id: ConflictId) -> Result<(), Error>;   // 方針を呼び直す明示の入口（§8）
     pub fn with_policy(self, p: Box<dyn ConflictPolicy>) -> Store;
 
     // 読み取り: §6
@@ -434,7 +435,7 @@ pub enum PolicyOutcome {
 | 項目 | 状態 |
 |---|---|
 | 人の確認の偽称（`ActorKind::Human` の申告） | 未決。ダッシュボードの認証の issue で決める（§4.3 の限界） |
-| 同期 API か非同期か | 本書は**同期**で決める（ローカルファースト、組み込みのバックエンド。決定の記録 0013）。リモートの企業基盤のアダプタが非同期を要るときに見直す。見直しは公開 API の後方互換を壊すので、#8 の着手の前に所有者に確認する（決定の記録 0013 は、確認が済むまで暫定の採用）。確認が取れないときは同期で進める |
+| 同期 API か非同期か | 所有者の回答（2026-12-10、issuecomment-7578229663 と補足）: **非同期ノンブロッキングが希望。ただし実装の痛みが大きければ同期でよい**。痛みの見極めは fleet に任せる。#8 は同期で進め、非同期にする痛み（`Backend` trait の async 化、Oxigraph が同期 API であること）を実装中に記録し、レビューで所有者に上げる。決定の記録 0013 の同期の採用は、この見極めが済むまで暫定 |
 | 企業の既存基盤（Fabric IQ 等）が `apply` の契約を満たせるか | 要調査（構想書 §14）。本書は必須の範囲（§7.2）だけを定め、実現可能性は調べない |
 | 分解（`Split`）の手順の細部 | 型と契約だけ（§4.4）。MVP に必須でなく、実装する issue で決める。決まっていないこと: 元の個体が目的語の位置にある事実、振り分けなかった事実、元の個体に付いている接続、型の分解 |
 | 未定義の型の細部 | `TypeChange`・`FactQuery`・`LinkFilter`・`NewConflict`・`ConflictTarget`・`Resolution` / `ResolutionRecord`・`PolicyId`・`Error` と `BackendError` の値の一覧は、#8 で定義する。性質（出典・分離・排他）は本書の §3〜§8 が定める |
