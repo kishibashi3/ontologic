@@ -40,7 +40,7 @@ fn records_are_searchable_after_reopening_originals_and_index() -> Result<(), Re
     let workspace = Workspace(path);
     let input = workspace.0.join("input");
     fs::create_dir_all(input.join("nested"))?;
-    let original = b"Header\nText needle\n";
+    let original = b"Header\nText needle\nBefore\0After NUL\n";
     fs::write(input.join("example.txt"), original)?;
     fs::write(
         input.join("nested/example.MD"),
@@ -79,6 +79,11 @@ fn records_are_searchable_after_reopening_originals_and_index() -> Result<(), Re
     assert_eq!(
         workspace.run(&["search", "state", "議"], true)?[0]["location"],
         "L1"
+    );
+
+    assert_eq!(
+        workspace.run(&["search", "state", "After NUL"], true)?[0]["location"],
+        "L3"
     );
 
     let id = hits[1]["id"].as_str().ok_or("記録 ID がありません")?;

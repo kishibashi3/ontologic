@@ -50,6 +50,8 @@ impl RecordIndex {
                  location TEXT NOT NULL, body TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS record_parts ON parts(record_key);
+             CREATE INDEX IF NOT EXISTS parts_with_nul ON parts(key)
+                 WHERE instr(body, char(0)) > 0;
              CREATE VIRTUAL TABLE IF NOT EXISTS part_search USING fts5(
                  body, content='parts', content_rowid='key', tokenize='trigram case_sensitive 1'
              );
@@ -179,9 +181,12 @@ impl RecordIndex {
             return Ok(Vec::new());
         }
         let indexed = query.chars().take(3).count() == 3 && !query.contains('\0');
+        // FTS5 の trigram は NUL 以降を索引に入れない。該当する行は直接照合する。
         let filter = if indexed {
-            "p.key IN (SELECT rowid FROM part_search WHERE part_search MATCH ?2)
-             AND instr(p.body, ?1) > 0"
+            "p.key IN (
+                 SELECT rowid FROM part_search WHERE part_search MATCH ?2
+                 UNION ALL SELECT key FROM parts WHERE instr(body, char(0)) > 0
+             ) AND instr(p.body, ?1) > 0"
         } else {
             "instr(p.body, ?1) > 0"
         };
