@@ -280,6 +280,7 @@ pub trait Backend: Send + Sync {
     fn proposal(&self, id: ProposalId) -> Result<Option<Proposal>, BackendError>;
     fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, BackendError>;
     /// Withdrawn / Rejected への遷移だけを受ける（Confirmed への遷移は `apply` の中だけ）。
+    /// 提案が衝突に結び付いていれば、結び付けを外し、その `ProposalId` を衝突の `rejected_proposals` に追記する（同じ単位。契約 8）。
     /// 現在の状態が `Open` でなければ何も書かず `ProposalNotOpen` エラーを返す。
     fn close_proposal(&self, id: ProposalId, to: ProposalState, d: ProposalDecision)
         -> Result<(), BackendError>;
@@ -296,9 +297,14 @@ pub trait Backend: Send + Sync {
     /// 衝突に、解決のために出した提案を結び付ける。衝突が `Open` で未結び付け、提案が `Open` でなければ何も書かず
     /// `ConflictState` / `ProposalNotOpen` を返す（契約 8）。
     fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> Result<(), BackendError>;
+    /// 提案の作成と衝突への結び付けを 1 つの原子的な単位で行う（衝突に結び付ける提案は、この呼び出しだけで作る）。
+    /// 衝突が `Open` で未結び付けでなければ、提案を作らず `ConflictState` を返す（契約 8）。
+    fn put_proposal_attached(&self, by: ActorId, cands: Vec<Candidate>, id: ConflictId)
+        -> Result<ProposalId, BackendError>;
     fn put_conflict(&self, c: NewConflict) -> Result<ConflictId, BackendError>;
     fn conflicts(&self, st: ConflictStatus) -> Result<Vec<Conflict>, BackendError>;
-    /// 現在の状態が `expected`（`Open`）でなければ何も書かず `ConflictState` エラーを返す。
+    /// 現在の状態が `expected`（`Open`）でない、または提案が結び付いている（`pending_proposal`）なら、
+    /// 何も書かず `ConflictState` エラーを返す（契約 8）。
     fn resolve_conflict(&self, id: ConflictId, r: ResolutionRecord, expected: ConflictStatus)
         -> Result<(), BackendError>;
 
@@ -318,7 +324,7 @@ pub trait Backend: Send + Sync {
 5. 取り下げた事実は `retracted`、取り消した接続は `revoked` の版を持ち、行は消えない
 6. 採番（`ProposalId`・`ChangeId`・`LinkId`・`ConflictId`）は永続し、再起動で重ならない
 7. 同じ `FactKey` の事実を、有効なまま二重に持たない（取り下げた行は何本あってもよい）
-8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalNotOpen` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い。**提案に結び付いた衝突（`pending_proposal`、§8）も同じ単位で動く**: `apply` は、その提案の確定と同時に結び付いた衝突を `Open → Resolved` にし、`close_proposal` は、提案の却下・取り下げと同時に結び付けを外す（衝突は `Open` のまま）。`attach_proposal` も同じ排他の対象で、`Open` でなくなった提案や、すでに結び付いた衝突には書かない。別の呼び出しで衝突を書き換えることはしない（確定の途中で提案が `Confirmed`・衝突が `Open` のまま、という半端な状態を作らない）
+8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalNotOpen` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い。**提案に結び付いた衝突（`pending_proposal`、§8）も同じ単位で動く**: `apply` は、その提案の確定と同時に結び付いた衝突を `Open → Resolved` にし、`close_proposal` は、提案の却下・取り下げと同時に結び付けを外し、**その `ProposalId` を衝突の `rejected_proposals` に追記する**（衝突は `Open` のまま。外すことと追記は同じ単位）。`attach_proposal` と `put_proposal_attached` も、`apply`・`close_proposal`・`resolve_conflict` と同じ排他の対象で、`Open` でなくなった提案や、すでに結び付いた衝突、`Open` でない衝突には書かない。**結び付いた衝突（`pending_proposal` が `Some`）を `resolve_conflict` で直接解くことはできない**: 何も書かず `ConflictState` を返す（先にその提案を `reject`・`withdraw` して結び付けを外させる）。これで、衝突が `Resolved` になったあとに結び付いた提案が `confirm` され、`apply` が閉じた衝突を閉じる指示を持つ、という形は起きない。`apply` は、衝突を `Resolved` にするとき `pending_proposal` を消し、承認者・提案者・根拠を `resolution` に残す。別の呼び出しで衝突を書き換えることはしない（確定の途中で提案が `Confirmed`・衝突が `Open` のまま、という半端な状態を作らない）
 9. `ChangeSet` の前提（対象の個体に開いた同一性の衝突が無いこと）を `apply` の中で確かめ、破れていれば何も書かず `OpenConflict` を返す。衝突の開始（`put_conflict`）は版を進めないが、この前提で `apply` と排他になる
 
 ### 7.3 任意の能力
@@ -353,6 +359,7 @@ pub struct Conflict {
     pub status: ConflictStatus,        // Open / Resolved
     pub resolution: Option<ResolutionRecord>, // 誰が何を根拠に解いたか
     pub pending_proposal: Option<ProposalId>, // 解決のために出した提案。`Open` の間だけ在りうる（§8 の方針）
+    pub rejected_proposals: Vec<ProposalId>,  // この衝突から結び付けを外された（却下・取り下げされた）提案。残り続ける
 }
 pub enum ConflictKind { Identity, TypeMismatch, SourceContradiction, Other(String) }
 ```
@@ -362,6 +369,7 @@ pub enum ConflictKind { Identity, TypeMismatch, SourceContradiction, Other(Strin
 | 出す | `open_conflict(NewConflict) -> ConflictId`。検算支援・名寄せの候補生成・取り込みが呼ぶ入口。ライブラリは衝突を検出するロジックを持たず、**入口とキューを持つ** |
 | 読む | `conflicts(status)`。キューの全件 |
 | 解く | `resolve_conflict(id, by: &Approver, resolution: Resolution)`。誰が何を根拠にかを `ResolutionRecord` に残す |
+| 再評価 | `reassess(id)`。方針の `assess` を呼び直す、唯一の入口（下の「`assess` を呼ぶ契機」） |
 
 **解決の方針の差し替え**
 
@@ -380,7 +388,9 @@ pub enum PolicyOutcome {
 
 - `Store` は `ConflictPolicy` を差し替えられる（`Store::with_policy`）。既定の方針は常に `Defer`
 - **不変の決めごと: 同一性の衝突を黙って自動マージしない**。`ConflictKind::Identity` の衝突に対する `AutoResolve` は、`Store` が `PolicyViolation` で拒み、キューに残す。同一性の衝突の解決は、人が `resolve_conflict` で行い、接続の確定は `confirm` を通る（§4.3）。`resolve_conflict` は期待する状態（`Open`）を取り、同時に 2 人が解いたときは後の一方が `ConflictState` で失敗する（Backend 契約、§7.2）
-- 他の種別で `AutoResolve` を許した場合も、衝突はいったんキューに入り、`resolved` の記録に「解いた主体 = 方針の `PolicyId`、根拠」が残る。**`AutoResolve` が変えるのは衝突の状態（`Open → Resolved`）と解決の記録だけで、確定層は変えない（確定層の変更を要さない解決に限る）**。解決が確定層の変更（候補の採用）を要するときは `PolicyOutcome::Propose` を返し、方針が `Agent` の主体として `propose` で提案を出し、**衝突は `Open` のまま、`attach_proposal` でその提案の `ProposalId`（`pending_proposal`）を結び付けて**人の `confirm` を待つ。衝突は、結び付けた提案が `confirm` されたとき、`apply` の中で閉じる（§7.2 契約 8）。そのときの `ResolutionRecord` には、解いた主体として承認者（`confirm` した人）を、提案者として方針の `PolicyId` を、どちらも残す。提案が `reject`・`withdraw` されたときは、`close_proposal` の中で結び付けを外して `Open` のままキューに残る（提案が却下されたのに衝突だけが閉じ、食い違いが確定層に残ったままキューから消える、ということが起きない）（確定の入口は `confirm` だけ、承認は人だけ、という §4・§2 の決めごとは保たれる）。衝突の解決の記録は版の履歴に入れない（衝突はキューであり、語彙の変更の正本は `Change` だけ）。**キューに入らずに解決する経路を作らない**（原則「衝突と不明の表面化」）
+- 他の種別で `AutoResolve` を許した場合も、衝突はいったんキューに入り、`resolved` の記録に「解いた主体 = 方針の `PolicyId`、根拠」が残る。**`AutoResolve` が変えるのは衝突の状態（`Open → Resolved`）と解決の記録だけで、確定層は変えない（確定層の変更を要さない解決に限る）**。解決が確定層の変更（候補の採用）を要するときは `PolicyOutcome::Propose` を返し、方針が `Agent` の主体として、**`put_proposal_attached` の 1 回の呼び出しで提案を出して衝突に結び付け（その提案の `ProposalId` が `pending_proposal`）、衝突は `Open` のまま**、人の `confirm` を待つ。衝突は、結び付けた提案が `confirm` されたとき、`apply` の中で閉じる（§7.2 契約 8）。そのときの `ResolutionRecord` には、解いた主体として承認者（`confirm` した人）を、提案者として方針の `PolicyId` を、どちらも残す。提案が `reject`・`withdraw` されたときは、`close_proposal` の中で結び付けを外して `Open` のままキューに残る（提案が却下されたのに衝突だけが閉じ、食い違いが確定層に残ったままキューから消える、ということが起きない）（確定の入口は `confirm` だけ、承認は人だけ、という §4・§2 の決めごとは保たれる）。衝突の解決の記録は版の履歴に入れない（衝突はキューであり、語彙の変更の正本は `Change` だけ）。**キューに入らずに解決する経路を作らない**（原則「衝突と不明の表面化」）
+- **`assess` を呼ぶ契機と再提案（#8 で決めた。第 5.1〜5.3 節に関わらないため、autonomy.md 第 5.4 節により作業側で決めた。理由は決定の記録 0020）**: `Store` は、衝突が開いたとき（`open_conflict`）に `assess` を **1 回だけ**呼ぶ。提案の却下・取り下げでは呼ばない（却下で衝突が `Open` に戻っても、方針が同じ候補を出し直して人が却下し続ける形を作らない）。呼び直しは、呼び出し側が明示する `reassess(id)` だけで行う。却下・取り下げされた提案の `ProposalId` は `rejected_proposals` に残し、`reassess` などで方針が **同じ候補**（`Candidate` の集まりが同じ）の `Propose` を返したら、`Store` は `Defer` に落とす。
+- **`propose` と `attach_proposal` を分けない（#53 の Suggestion 2）**: 方針の `Propose` は、`Backend::put_proposal_attached` の 1 回の呼び出しで提案の作成と結び付けを行う。途中で失敗しても、結び付いていない `Open` の提案は残らない。`attach_proposal` は、すでにある提案を結び付ける用途に残す。
 - 開いた `Identity` の衝突が対象に残っている間、その対象の接続の確定は `OpenConflict` で拒む（§4.3 の 5。検査の後に衝突が開いた場合も、`apply` の前提で拒む。§7.2 契約 9）。`ConflictStatus` は `Open` / `Resolved`
 
 ## 9. 未検証の 3 項目をどこで確かめるか
@@ -431,7 +441,6 @@ pub enum PolicyOutcome {
 | 分解（`Split`）の手順の細部 | 型と契約だけ（§4.4）。MVP に必須でなく、実装する issue で決める。決まっていないこと: 元の個体が目的語の位置にある事実、振り分けなかった事実、元の個体に付いている接続、型の分解 |
 | 未定義の型の細部 | `TypeChange`・`FactQuery`・`LinkFilter`・`NewConflict`・`ConflictTarget`・`Resolution` / `ResolutionRecord`・`PolicyId`・`Error` と `BackendError` の値の一覧は、#8 で定義する。性質（出典・分離・排他）は本書の §3〜§8 が定める |
 | 発行した断面の記録（版・定義の版とともに固定する） | 断面生成の issue で決める。本書の API は、版を指定した読み取りと、`VersionNo` を断面の記録が指せること、で足りる |
-| 衝突の方針が `assess` を呼ぶ契機と、却下された候補の再提案 | 未決。却下で衝突は結び付けなしの `Open` に戻るため、同じ方針が同じ候補を出し直し、人が却下し続ける形がありうる。`assess` を呼ぶ契機と、却下された候補を再提案しない扱いは #8 の着手前に決める |
 | 型の適合などの検算ロジック | 検算支援の issue で決める。本書は衝突を出す入口（`open_conflict`）だけを持つ |
 | `Literal` の表現 | 言語タグ・型つきを持つ形とする（試作の単純文字列のみを直す）。RDF の項との対応の細部は #8 |
 | 版の持ち方（事実ごとに `introduced`・`retracted`） | 本書は事実ごとの版（`StoredFact`）を契約とする。RDF-star の注釈と M-A のグラフ単位のどちらで持つかはアダプタの内部で、#43 の測定の取り直しが済むまで固定しない（#43 でレビュー中。本書は最終値を前提にしない） |

@@ -62,6 +62,7 @@
 | [0017](0017-pm-vocabulary-namespace.md) | 標準語彙の名前空間 | 採用 |
 | [0018](0018-pm-vocabulary-properties.md) | 標準語彙の関係 | 採用 |
 | [0019](0019-pm-vocabulary-rdfs.md) | 標準語彙の RDFS 表現 | 採用 |
+| [0020](0020-conflict-assess-and-reassess.md) | 衝突の方針の呼び出しを 1 回にし、提案の作成と結び付けを 1 回の呼び出しにする | 採用 |
 
 ---
 

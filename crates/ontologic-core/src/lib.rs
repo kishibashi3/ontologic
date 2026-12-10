@@ -1,6 +1,7 @@
 //! ontologic のライブラリ。
 
 mod issue_workflow;
+pub mod model;
 
 pub use issue_workflow::run_issue_workflow;
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。
