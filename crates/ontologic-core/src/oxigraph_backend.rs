@@ -1,0 +1,1266 @@
+//! Oxigraph アダプタ（既定のバックエンド）。
+//!
+//! 写し方: 事実・提案・変更・接続・衝突・記録を、それぞれ名前つきのノード 1 つに、文字列のプロパティ
+//! として持つ（M-A: 事実ごとに行のノードを作り、出典と版をその行に付ける）。RDF-star の三つ組を
+//! 目的語・注釈に使う写し方は採らなかった（理由は決定の記録 0022）。この写し方は trait の外に出さない。
+//!
+//! 排他: 書き込みは `Mutex` で直列にし、1 回の書き込みは Oxigraph の 1 トランザクションに入れる。
+//! Oxigraph は同期 API なので、各操作は `await` を挟まずに終わる（メモリ内ストア）。永続ストアで実行器を
+//! 塞がないための隔て方（`spawn_blocking` 等）は、永続化を使うときにこのアダプタの側で足す（決定の記録 0013）。
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use oxigraph::io::{JsonLdProfileSet, RdfFormat};
+use oxigraph::model::vocab::rdf;
+use oxigraph::model::{
+    GraphName, GraphNameRef, Literal as OxLiteral, NamedNode, NamedOrBlankNode,
+    NamedOrBlankNodeRef, Quad, Term as OxTerm, TermRef,
+};
+use oxigraph::store::Store as OxStore;
+
+use crate::backend::{
+    AppliedChange, Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictKind,
+    ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewRecord,
+    Proposal, ProposalDecision, ProposalState, RawIdentityLink, RawSource, RawStoredFact, RawTerm,
+    Record, ResolutionRecord,
+};
+use crate::model::{
+    ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
+    Location, Namespace, ProposalId, RecordId, Term, VersionNo, pct,
+};
+use crate::wire;
+
+const NS: &str = "urn:ontologic:";
+
+type BResult<T> = Result<T, BackendError>;
+
+fn st<E: std::fmt::Display>(e: E) -> BackendError {
+    BackendError::Storage(e.to_string())
+}
+
+fn pred(name: &str) -> NamedNode {
+    NamedNode::new_unchecked(format!("{NS}p:{name}"))
+}
+
+fn node(kind: &str, id: &str) -> NamedNode {
+    NamedNode::new_unchecked(format!("{NS}e:{kind}:{id}"))
+}
+
+fn class(name: &str) -> NamedNode {
+    NamedNode::new_unchecked(format!("{NS}c:{name}"))
+}
+
+fn hex(b: &[u8]) -> String {
+    use std::fmt::Write as _;
+    b.iter().fold(String::new(), |mut o, x| {
+        let _ = write!(o, "{x:02x}");
+        o
+    })
+}
+
+fn unhex(s: &str) -> BResult<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
+        return Err(BackendError::Storage("壊れた 16 進".into()));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(st))
+        .collect()
+}
+
+fn unhex_str(s: &str) -> BResult<String> {
+    String::from_utf8(unhex(s)?).map_err(st)
+}
+
+fn num(s: &str) -> BResult<u64> {
+    s.parse().map_err(st)
+}
+
+fn tail_num(iri: &str) -> u64 {
+    iri.rsplit(':')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+/// 1 回の書き込み。コミットまで保存先に触れない。
+#[derive(Default)]
+struct Batch {
+    adds: Vec<Quad>,
+    dels: Vec<Quad>,
+}
+
+type Props = HashMap<String, String>;
+
+pub struct OxigraphBackend {
+    store: OxStore,
+    write: Mutex<()>,
+}
+
+// ---- 値の文字列化 ----
+
+fn ind_str(i: &IndividualId) -> String {
+    format!(
+        "{}:{}",
+        hex(i.namespace().as_str().as_bytes()),
+        hex(i.local().as_bytes())
+    )
+}
+
+fn parse_ind(s: &str) -> BResult<IndividualId> {
+    let bad = || BackendError::Storage("個体の保存形が壊れている".into());
+    let (ns, local) = s.split_once(':').ok_or_else(bad)?;
+    IndividualId::new(
+        Namespace::new(unhex_str(ns)?).map_err(st)?,
+        unhex_str(local)?,
+    )
+    .map_err(st)
+}
+
+fn target_str(t: &ConflictTarget) -> String {
+    match t {
+        ConflictTarget::Individual(i) => format!("ind:{}", ind_str(i)),
+        ConflictTarget::Fact(k) => format!("fact:{}", k.as_str()),
+        ConflictTarget::Link(l) => format!("link:{}", l.0),
+        ConflictTarget::Type(t) => format!("type:{}", t.as_str()),
+    }
+}
+
+fn parse_target(s: &str) -> BResult<ConflictTarget> {
+    let bad = || BackendError::Storage("衝突の対象が壊れている".into());
+    let (k, v) = s.split_once(':').ok_or_else(bad)?;
+    Ok(match k {
+        "ind" => ConflictTarget::Individual(parse_ind(v)?),
+        "fact" => ConflictTarget::Fact(Iri::new(v).map_err(st)?),
+        "link" => ConflictTarget::Link(LinkId(num(v)?)),
+        "type" => ConflictTarget::Type(Iri::new(v).map_err(st)?),
+        _ => return Err(bad()),
+    })
+}
+
+fn kind_str(k: &ConflictKind) -> String {
+    match k {
+        ConflictKind::Identity => "identity".into(),
+        ConflictKind::TypeMismatch => "type_mismatch".into(),
+        ConflictKind::SourceContradiction => "source_contradiction".into(),
+        ConflictKind::Other(s) => format!("other:{s}"),
+    }
+}
+
+fn parse_kind(s: &str) -> ConflictKind {
+    match s {
+        "identity" => ConflictKind::Identity,
+        "type_mismatch" => ConflictKind::TypeMismatch,
+        "source_contradiction" => ConflictKind::SourceContradiction,
+        other => ConflictKind::Other(other.strip_prefix("other:").unwrap_or(other).to_string()),
+    }
+}
+
+fn state_str(s: ProposalState) -> &'static str {
+    match s {
+        ProposalState::Open => "open",
+        ProposalState::Confirmed => "confirmed",
+        ProposalState::Withdrawn => "withdrawn",
+        ProposalState::Rejected => "rejected",
+    }
+}
+
+fn status_str(s: ConflictStatus) -> &'static str {
+    match s {
+        ConflictStatus::Open => "open",
+        ConflictStatus::Resolved => "resolved",
+    }
+}
+
+fn kinds_str(k: &[ChangeKind]) -> String {
+    k.iter()
+        .map(|k| match k {
+            ChangeKind::Facts => "facts",
+            ChangeKind::TypeChange => "type",
+            ChangeKind::IdentityClaim => "claim",
+            ChangeKind::IdentityRevoke => "revoke",
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_kinds(s: &str) -> Vec<ChangeKind> {
+    s.split(',')
+        .filter_map(|k| match k {
+            "facts" => Some(ChangeKind::Facts),
+            "type" => Some(ChangeKind::TypeChange),
+            "claim" => Some(ChangeKind::IdentityClaim),
+            "revoke" => Some(ChangeKind::IdentityRevoke),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 事実の同一性（主語・述語・目的語・出典）の一意な文字列。長さ接頭で区切る。
+fn fact_key_str(f: &Fact) -> String {
+    fn part(s: &str) -> String {
+        format!("{}:{s}", s.len())
+    }
+    let obj = match f.object() {
+        Term::Iri(i) => format!("I{}", part(i.as_str())),
+        Term::Literal(Literal::Plain(v)) => format!("P{}", part(v)),
+        Term::Literal(Literal::Lang { value, lang }) => format!("L{}{}", part(value), part(lang)),
+        Term::Literal(Literal::Typed { value, datatype }) => {
+            format!("T{}{}", part(value), part(datatype.as_str()))
+        }
+        Term::NoRecord => "N".to_string(),
+    };
+    format!(
+        "{}{}{obj}{}{}",
+        part(f.subject().as_str()),
+        part(f.predicate().as_str()),
+        part(f.source().record().as_str()),
+        part(f.source().location().as_str())
+    )
+}
+
+fn key_node(canonical: &str) -> NamedNode {
+    NamedNode::new_unchecked(format!("{NS}k:{}", hex(canonical.as_bytes())))
+}
+
+fn ids_str(ids: &[ProposalId]) -> String {
+    ids.iter()
+        .map(|p| p.0.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_ids(s: &str) -> BResult<Vec<ProposalId>> {
+    s.split(',')
+        .filter(|x| !x.is_empty())
+        .map(|x| num(x).map(ProposalId))
+        .collect()
+}
+
+impl OxigraphBackend {
+    /// # Errors
+    /// ストアの生成に失敗したとき。
+    pub fn in_memory() -> Result<Self, BackendError> {
+        Ok(OxigraphBackend {
+            store: OxStore::new().map_err(st)?,
+            write: Mutex::new(()),
+        })
+    }
+
+    /// 永続のストア（RocksDB）を開く。
+    ///
+    /// # Errors
+    /// 開けないとき。
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, BackendError> {
+        Ok(OxigraphBackend {
+            store: OxStore::open(path).map_err(st)?,
+            write: Mutex::new(()),
+        })
+    }
+
+    fn lock(&self) -> BResult<std::sync::MutexGuard<'_, ()>> {
+        self.write
+            .lock()
+            .map_err(|_| BackendError::Storage("書き込みの排他が壊れた".into()))
+    }
+
+    // ---- 読み取りの部品 ----
+
+    fn props(&self, n: &NamedNode) -> BResult<Props> {
+        let mut out = HashMap::new();
+        let subject: NamedOrBlankNodeRef<'_> = n.into();
+        let prefix = format!("{NS}p:");
+        for q in self.store.quads_for_pattern(
+            Some(subject),
+            None,
+            None,
+            Some(GraphNameRef::DefaultGraph),
+        ) {
+            let q = q.map_err(st)?;
+            if let (Some(name), OxTerm::Literal(l)) =
+                (q.predicate.as_str().strip_prefix(&prefix), q.object)
+            {
+                out.insert(name.to_string(), l.value().to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn get(&self, n: &NamedNode, name: &str) -> BResult<Option<String>> {
+        let p = pred(name);
+        let subject: NamedOrBlankNodeRef<'_> = n.into();
+        match self
+            .store
+            .quads_for_pattern(
+                Some(subject),
+                Some(p.as_ref()),
+                None,
+                Some(GraphNameRef::DefaultGraph),
+            )
+            .next()
+        {
+            Some(q) => match q.map_err(st)?.object {
+                OxTerm::Literal(l) => Ok(Some(l.value().to_string())),
+                _ => Err(BackendError::Storage("文字列でない値".into())),
+            },
+            None => Ok(None),
+        }
+    }
+
+    fn exists(&self, n: &NamedNode) -> BResult<bool> {
+        let subject: NamedOrBlankNodeRef<'_> = n.into();
+        match self
+            .store
+            .quads_for_pattern(
+                Some(subject),
+                Some(rdf::TYPE),
+                None,
+                Some(GraphNameRef::DefaultGraph),
+            )
+            .next()
+        {
+            Some(q) => {
+                q.map_err(st)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// プロパティが `value` のノードを集める。
+    fn nodes_with(&self, name: &str, value: &str) -> BResult<Vec<NamedNode>> {
+        let p = pred(name);
+        let lit = OxLiteral::new_simple_literal(value);
+        let obj: TermRef<'_> = (&lit).into();
+        let mut out = Vec::new();
+        for q in self.store.quads_for_pattern(
+            None,
+            Some(p.as_ref()),
+            Some(obj),
+            Some(GraphNameRef::DefaultGraph),
+        ) {
+            if let NamedOrBlankNode::NamedNode(n) = q.map_err(st)?.subject {
+                out.push(n);
+            }
+        }
+        Ok(out)
+    }
+
+    /// 型 `cls` のノードを番号順に集める。
+    fn nodes_of(&self, cls: &str) -> BResult<Vec<NamedNode>> {
+        let c = class(cls);
+        let obj: TermRef<'_> = (&c).into();
+        let mut out = Vec::new();
+        for q in self.store.quads_for_pattern(
+            None,
+            Some(rdf::TYPE),
+            Some(obj),
+            Some(GraphNameRef::DefaultGraph),
+        ) {
+            if let NamedOrBlankNode::NamedNode(n) = q.map_err(st)?.subject {
+                out.push(n);
+            }
+        }
+        out.sort_by_key(|n| tail_num(n.as_str()));
+        Ok(out)
+    }
+
+    fn meta() -> NamedNode {
+        node("meta", "0")
+    }
+
+    fn counter(&self, name: &str) -> BResult<u64> {
+        match self.get(&Self::meta(), name)? {
+            Some(v) => num(&v),
+            None => Ok(0),
+        }
+    }
+
+    // ---- 書き込みの部品 ----
+
+    fn set(
+        &self,
+        b: &mut Batch,
+        n: &NamedNode,
+        name: &str,
+        value: impl Into<String>,
+    ) -> BResult<()> {
+        self.unset(b, n, name)?;
+        b.adds.push(Quad::new(
+            n.clone(),
+            pred(name),
+            OxLiteral::new_simple_literal(value.into()),
+            GraphName::DefaultGraph,
+        ));
+        Ok(())
+    }
+
+    fn unset(&self, b: &mut Batch, n: &NamedNode, name: &str) -> BResult<()> {
+        // 同じ書き込みの中で先に足した値は、足した列から外す
+        let p = pred(name);
+        let subject: NamedOrBlankNode = n.clone().into();
+        b.adds
+            .retain(|q| !(q.subject == subject && q.predicate == p));
+        let subject_ref: NamedOrBlankNodeRef<'_> = n.into();
+        for q in self.store.quads_for_pattern(
+            Some(subject_ref),
+            Some(p.as_ref()),
+            None,
+            Some(GraphNameRef::DefaultGraph),
+        ) {
+            b.dels.push(q.map_err(st)?);
+        }
+        Ok(())
+    }
+
+    fn declare(b: &mut Batch, n: &NamedNode, cls: &str) {
+        b.adds.push(Quad::new(
+            n.clone(),
+            rdf::TYPE,
+            class(cls),
+            GraphName::DefaultGraph,
+        ));
+    }
+
+    fn commit(&self, b: Batch) -> BResult<()> {
+        let mut tx = self.store.start_transaction().map_err(st)?;
+        for q in &b.dels {
+            tx.remove(q);
+        }
+        for q in &b.adds {
+            tx.insert(q);
+        }
+        tx.commit().map_err(st)
+    }
+
+    fn write_resolution(&self, b: &mut Batch, cn: &NamedNode, r: &ResolutionRecord) -> BResult<()> {
+        self.set(b, cn, "status", "resolved")?;
+        self.set(b, cn, "res_by", r.resolved_by.as_str())?;
+        match &r.proposed_by {
+            Some(p) => self.set(b, cn, "res_proposed_by", p.as_str())?,
+            None => self.unset(b, cn, "res_proposed_by")?,
+        }
+        self.set(b, cn, "res_basis", wire::encode_basis(&r.basis)?)?;
+        self.set(b, cn, "res_at", r.at.to_string())?;
+        self.unset(b, cn, "pending")
+    }
+
+    // ---- 行の読み書き ----
+
+    fn row(&self, n: &NamedNode) -> BResult<RawStoredFact> {
+        let p = self.props(n)?;
+        let get = |k: &str| -> BResult<&String> {
+            p.get(k)
+                .ok_or_else(|| BackendError::Storage(format!("事実の行に {k} が無い")))
+        };
+        let object = match get("ot")?.as_str() {
+            "i" => RawTerm::Iri(Iri::new(get("ov")?.clone()).map_err(st)?),
+            "p" => RawTerm::Plain(get("ov")?.clone()),
+            "l" => RawTerm::Lang {
+                value: get("ov")?.clone(),
+                lang: get("olang")?.clone(),
+            },
+            "t" => RawTerm::Typed {
+                value: get("ov")?.clone(),
+                datatype: Iri::new(get("odt")?.clone()).map_err(st)?,
+            },
+            "n" => RawTerm::NoRecord,
+            other => {
+                return Err(BackendError::Storage(format!("未知の目的語の種別 {other}")));
+            }
+        };
+        Ok(RawStoredFact {
+            subject: Iri::new(get("s")?.clone()).map_err(st)?,
+            predicate: Iri::new(get("p")?.clone()).map_err(st)?,
+            object,
+            source: RawSource {
+                record: RecordId::new(get("rec")?.clone()).map_err(st)?,
+                location: get("loc")?.clone(),
+            },
+            introduced: VersionNo(num(get("introduced")?)?),
+            retracted: p
+                .get("retracted")
+                .map(|v| num(v))
+                .transpose()?
+                .map(VersionNo),
+            change: ChangeId(num(get("change")?)?),
+        })
+    }
+
+    fn visible(r: &RawStoredFact, at: Option<VersionNo>) -> bool {
+        match at {
+            None => r.retracted.is_none(),
+            Some(n) => r.introduced <= n && r.retracted.is_none_or(|x| n < x),
+        }
+    }
+
+    fn rows_where(
+        &self,
+        mut nodes: Vec<NamedNode>,
+        at: Option<VersionNo>,
+    ) -> BResult<Vec<RawStoredFact>> {
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        let mut out = Vec::new();
+        for n in nodes {
+            let r = self.row(&n)?;
+            if Self::visible(&r, at) {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+
+    fn proposal_from(&self, n: &NamedNode) -> BResult<Proposal> {
+        let p = self.props(n)?;
+        let state = match p.get("state").map(String::as_str) {
+            Some("open") => ProposalState::Open,
+            Some("confirmed") => ProposalState::Confirmed,
+            Some("withdrawn") => ProposalState::Withdrawn,
+            Some("rejected") => ProposalState::Rejected,
+            _ => return Err(BackendError::Storage("提案の状態が壊れている".into())),
+        };
+        let field = |k: &str| -> BResult<&String> {
+            p.get(k)
+                .ok_or_else(|| BackendError::Storage(format!("提案に {k} が無い")))
+        };
+        let decision = match p.get("dec_by") {
+            Some(by) => Some(ProposalDecision {
+                by: ActorId::new(by.clone()).map_err(st)?,
+                reason: p
+                    .get("dec_reason")
+                    .map(|s| wire::decode_basis(s))
+                    .transpose()?,
+                at: p.get("dec_at").map_or(Ok(0), |v| num(v))?,
+            }),
+            None => None,
+        };
+        Ok(Proposal {
+            id: ProposalId(tail_num(n.as_str())),
+            proposed_by: ActorId::new(field("by")?.clone()).map_err(st)?,
+            candidates: wire::decode_candidates(field("payload")?)?,
+            state,
+            decision,
+        })
+    }
+
+    fn conflict_from(&self, n: &NamedNode) -> BResult<Conflict> {
+        let p = self.props(n)?;
+        let field = |k: &str| -> BResult<&String> {
+            p.get(k)
+                .ok_or_else(|| BackendError::Storage(format!("衝突に {k} が無い")))
+        };
+        let status = match field("status")?.as_str() {
+            "open" => ConflictStatus::Open,
+            "resolved" => ConflictStatus::Resolved,
+            _ => return Err(BackendError::Storage("衝突の状態が壊れている".into())),
+        };
+        let resolution = match p.get("res_by") {
+            Some(by) => Some(ResolutionRecord {
+                resolved_by: ActorId::new(by.clone()).map_err(st)?,
+                proposed_by: p
+                    .get("res_proposed_by")
+                    .map(|v| ActorId::new(v.clone()).map_err(st))
+                    .transpose()?,
+                basis: wire::decode_basis(field("res_basis")?)?,
+                at: num(field("res_at")?)?,
+            }),
+            None => None,
+        };
+        let (candidates, basis) = wire::decode_conflict_payload(field("payload")?)?;
+        Ok(Conflict {
+            id: ConflictId(tail_num(n.as_str())),
+            target: parse_target(field("target")?)?,
+            kind: parse_kind(field("kind")?),
+            candidates,
+            basis,
+            status,
+            resolution,
+            pending_proposal: p
+                .get("pending")
+                .map(|v| num(v).map(ProposalId))
+                .transpose()?,
+            rejected_proposals: p
+                .get("rejected")
+                .map(|v| parse_ids(v))
+                .transpose()?
+                .unwrap_or_default(),
+        })
+    }
+
+    fn link_from(&self, n: &NamedNode) -> BResult<RawIdentityLink> {
+        let p = self.props(n)?;
+        let field = |k: &str| -> BResult<&String> {
+            p.get(k)
+                .ok_or_else(|| BackendError::Storage(format!("接続に {k} が無い")))
+        };
+        let actor = |s: &String| ActorId::new(s.clone()).map_err(st);
+        Ok(RawIdentityLink {
+            id: LinkId(tail_num(n.as_str())),
+            a: parse_ind(field("a")?)?,
+            b: parse_ind(field("b")?)?,
+            basis: wire::decode_raw_basis(field("basis")?)?,
+            proposed_by: actor(field("proposed_by")?)?,
+            decided_by: actor(field("decided_by")?)?,
+            introduced: VersionNo(num(field("introduced")?)?),
+            revoked: p.get("revoked").map(|v| num(v)).transpose()?.map(VersionNo),
+            revoke_basis: p
+                .get("revoke_basis")
+                .map(|s| wire::decode_raw_basis(s))
+                .transpose()?,
+            revoke_proposed_by: p.get("revoke_proposed_by").map(&actor).transpose()?,
+            revoked_by: p.get("revoked_by").map(&actor).transpose()?,
+        })
+    }
+
+    // ---- Backend の中身（`await` を挟まない） ----
+
+    fn apply_now(&self, cs: ChangeSet, expected: VersionNo) -> BResult<AppliedChange> {
+        let _g = self.lock()?;
+        let version = self.counter("version")?;
+        if expected.0 != version {
+            return Err(BackendError::Stale {
+                expected,
+                actual: VersionNo(version),
+            });
+        }
+        let new_version = version + 1;
+        let mut b = Batch::default();
+
+        // 提案の遷移 Open → Confirmed（契約 8）
+        let pn = node("proposal", &cs.proposal.0.to_string());
+        if !self.exists(&pn)? {
+            return Err(BackendError::NotFound(format!("提案 {}", cs.proposal.0)));
+        }
+        if self.get(&pn, "state")?.as_deref() != Some("open") {
+            return Err(BackendError::ProposalNotOpen(cs.proposal));
+        }
+
+        // 出典の記録がこのストアに登録済みであること（規範の核 第 3 項。別のストアが発行した `Source` を通さない）
+        let sources = cs
+            .add_facts
+            .iter()
+            .map(Fact::source)
+            .chain(cs.retract_facts.iter().map(|r| &r.basis))
+            .chain(
+                cs.claims
+                    .iter()
+                    .map(|l| &l.basis)
+                    .chain(cs.revokes.iter().map(|r| &r.basis))
+                    .filter_map(|b| match b {
+                        Basis::Source(s) => Some(s),
+                        Basis::Statement(_) => None,
+                    }),
+            );
+        for s in sources {
+            if !self.exists(&node("record", &hex(s.record().as_str().as_bytes())))? {
+                return Err(BackendError::UnknownRecord(s.record().clone()));
+            }
+        }
+
+        // 前提: 開いた衝突が無いこと（契約 9）。この提案で閉じる衝突は数えない（取り消しが自分の衝突で止まらないように）
+        if !cs.guards.is_empty() {
+            let closing: Vec<String> = cs
+                .resolve_conflicts
+                .iter()
+                .map(|(c, _)| node("conflict", &c.0.to_string()).as_str().to_string())
+                .collect();
+            let open: Vec<(String, String)> = self
+                .nodes_with("status", "open")?
+                .iter()
+                .filter(|n| !closing.iter().any(|c| c == n.as_str()))
+                .map(|n| {
+                    Ok((
+                        self.get(n, "target")?.unwrap_or_default(),
+                        self.get(n, "kind")?.unwrap_or_default(),
+                    ))
+                })
+                .collect::<BResult<_>>()?;
+            for g in &cs.guards {
+                let t = target_str(&g.target);
+                let k = g.kind.as_ref().map(kind_str);
+                if open
+                    .iter()
+                    .any(|(ot, ok)| *ot == t && k.as_ref().is_none_or(|k| k == ok))
+                {
+                    return Err(BackendError::OpenConflict(g.target.clone()));
+                }
+            }
+        }
+
+        let change_no = self.counter("seq_change")? + 1;
+        let mut row_seq = self.counter("seq_row")?;
+        let mut link_seq = self.counter("seq_link")?;
+        // 同じ書き込みの中での有効な行（key ノード → 行のノード）
+        let mut overlay: HashMap<String, Option<String>> = HashMap::new();
+        let active = |this: &Self,
+                      overlay: &HashMap<String, Option<String>>,
+                      kn: &NamedNode|
+         -> BResult<Option<String>> {
+            match overlay.get(kn.as_str()) {
+                Some(v) => Ok(v.clone()),
+                None => this.get(kn, "active"),
+            }
+        };
+
+        // 取り下げ（先に処理し、同じ提案の中で取り下げて足し直せるようにする）
+        for r in &cs.retract_facts {
+            let kn = key_node(&fact_key_str(r.key.fact()));
+            let Some(row_iri) = active(self, &overlay, &kn)? else {
+                return Err(BackendError::NotFound("取り下げる有効な事実".into()));
+            };
+            let row = NamedNode::new_unchecked(row_iri);
+            self.set(&mut b, &row, "retracted", new_version.to_string())?;
+            self.set(
+                &mut b,
+                &row,
+                "retract_basis",
+                format!(
+                    "{}#{}",
+                    r.basis.record().as_str(),
+                    r.basis.location().as_str()
+                ),
+            )?;
+            self.unset(&mut b, &kn, "active")?;
+            overlay.insert(kn.as_str().to_string(), None);
+        }
+        for f in &cs.add_facts {
+            let kn = key_node(&fact_key_str(f));
+            if active(self, &overlay, &kn)?.is_some() {
+                return Err(BackendError::AlreadyConfirmed);
+            }
+            row_seq += 1;
+            let row = node("row", &row_seq.to_string());
+            Self::declare(&mut b, &row, "Row");
+            self.set(&mut b, &row, "s", f.subject().as_str())?;
+            self.set(&mut b, &row, "p", f.predicate().as_str())?;
+            match f.object() {
+                Term::Iri(i) => {
+                    self.set(&mut b, &row, "ot", "i")?;
+                    self.set(&mut b, &row, "ov", i.as_str())?;
+                }
+                Term::Literal(Literal::Plain(v)) => {
+                    self.set(&mut b, &row, "ot", "p")?;
+                    self.set(&mut b, &row, "ov", v.clone())?;
+                }
+                Term::Literal(Literal::Lang { value, lang }) => {
+                    self.set(&mut b, &row, "ot", "l")?;
+                    self.set(&mut b, &row, "ov", value.clone())?;
+                    self.set(&mut b, &row, "olang", lang.clone())?;
+                }
+                Term::Literal(Literal::Typed { value, datatype }) => {
+                    self.set(&mut b, &row, "ot", "t")?;
+                    self.set(&mut b, &row, "ov", value.clone())?;
+                    self.set(&mut b, &row, "odt", datatype.as_str())?;
+                }
+                Term::NoRecord => self.set(&mut b, &row, "ot", "n")?,
+            }
+            self.set(&mut b, &row, "rec", f.source().record().as_str())?;
+            self.set(&mut b, &row, "loc", f.source().location().as_str())?;
+            self.set(&mut b, &row, "introduced", new_version.to_string())?;
+            self.set(&mut b, &row, "change", change_no.to_string())?;
+            self.set(&mut b, &kn, "active", row.as_str().to_string())?;
+            overlay.insert(kn.as_str().to_string(), Some(row.as_str().to_string()));
+        }
+
+        // 接続の確定（採番は apply が行う）
+        let mut new_links = Vec::new();
+        for c in &cs.claims {
+            link_seq += 1;
+            let ln = node("link", &link_seq.to_string());
+            Self::declare(&mut b, &ln, "Link");
+            self.set(&mut b, &ln, "a", ind_str(&c.a))?;
+            self.set(&mut b, &ln, "b", ind_str(&c.b))?;
+            self.set(&mut b, &ln, "basis", wire::encode_basis(&c.basis)?)?;
+            self.set(&mut b, &ln, "proposed_by", cs.proposed_by.as_str())?;
+            self.set(&mut b, &ln, "decided_by", cs.decided_by.as_str())?;
+            self.set(&mut b, &ln, "introduced", new_version.to_string())?;
+            new_links.push(LinkId(link_seq));
+        }
+        let mut revoked_now: Vec<LinkId> = Vec::new();
+        for r in &cs.revokes {
+            let ln = node("link", &r.link.0.to_string());
+            if !self.exists(&ln)? {
+                return Err(BackendError::NotFound(format!("接続 {}", r.link.0)));
+            }
+            if self.get(&ln, "revoked")?.is_some() || revoked_now.contains(&r.link) {
+                return Err(BackendError::AlreadyRevoked(r.link));
+            }
+            revoked_now.push(r.link);
+            self.set(&mut b, &ln, "revoked", new_version.to_string())?;
+            self.set(&mut b, &ln, "revoke_basis", wire::encode_basis(&r.basis)?)?;
+            // #44: 取り消しにも提案者を残す
+            self.set(&mut b, &ln, "revoke_proposed_by", cs.proposed_by.as_str())?;
+            self.set(&mut b, &ln, "revoked_by", cs.decided_by.as_str())?;
+        }
+
+        // 提案に結び付いた衝突を同じ単位で閉じる（契約 8）
+        for (cid, res) in &cs.resolve_conflicts {
+            let cn = node("conflict", &cid.0.to_string());
+            if self.get(&cn, "status")?.as_deref() != Some("open")
+                || self.get(&cn, "pending")?.as_deref() != Some(&cs.proposal.0.to_string())
+            {
+                return Err(BackendError::ConflictState(*cid));
+            }
+            self.write_resolution(&mut b, &cn, res)?;
+        }
+
+        self.set(&mut b, &pn, "state", "confirmed")?;
+        self.set(&mut b, &pn, "dec_by", cs.decided_by.as_str())?;
+        self.set(&mut b, &pn, "dec_at", cs.at.to_string())?;
+
+        let cn = node("change", &change_no.to_string());
+        Self::declare(&mut b, &cn, "Change");
+        self.set(&mut b, &cn, "version", new_version.to_string())?;
+        self.set(&mut b, &cn, "proposal", cs.proposal.0.to_string())?;
+        self.set(&mut b, &cn, "proposed_by", cs.proposed_by.as_str())?;
+        self.set(&mut b, &cn, "decided_by", cs.decided_by.as_str())?;
+        self.set(&mut b, &cn, "at", cs.at.to_string())?;
+        self.set(&mut b, &cn, "kinds", kinds_str(&cs.kinds))?;
+
+        let meta = Self::meta();
+        Self::declare(&mut b, &meta, "Meta");
+        self.set(&mut b, &meta, "version", new_version.to_string())?;
+        self.set(&mut b, &meta, "seq_change", change_no.to_string())?;
+        self.set(&mut b, &meta, "seq_row", row_seq.to_string())?;
+        self.set(&mut b, &meta, "seq_link", link_seq.to_string())?;
+        self.commit(b)?;
+
+        Ok(AppliedChange {
+            change: Change {
+                id: ChangeId(change_no),
+                version: VersionNo(new_version),
+                proposal: cs.proposal,
+                proposed_by: cs.proposed_by,
+                decided_by: cs.decided_by,
+                at: cs.at,
+                kinds: cs.kinds,
+            },
+            links: new_links,
+        })
+    }
+
+    fn put_record_now(&self, rec: NewRecord) -> BResult<RecordId> {
+        let _g = self.lock()?;
+        // 記録の識別子は内容のハッシュ。同じ原文を二度入れても同じ識別子で、二重に持たない。
+        let id = RecordId::new(rec.content_hash.clone()).map_err(st)?;
+        let n = node("record", &hex(id.as_str().as_bytes()));
+        if self.exists(&n)? {
+            return Ok(id);
+        }
+        let mut b = Batch::default();
+        Self::declare(&mut b, &n, "Record");
+        self.set(&mut b, &n, "id", id.as_str())?;
+        self.set(&mut b, &n, "body", hex(&rec.body))?;
+        self.set(&mut b, &n, "origin", rec.origin)?;
+        self.set(&mut b, &n, "hash", rec.content_hash)?;
+        self.commit(b)?;
+        Ok(id)
+    }
+
+    fn record_now(&self, id: &RecordId) -> BResult<Option<Record>> {
+        let n = node("record", &hex(id.as_str().as_bytes()));
+        if !self.exists(&n)? {
+            return Ok(None);
+        }
+        let p = self.props(&n)?;
+        let field = |k: &str| -> BResult<&String> {
+            p.get(k)
+                .ok_or_else(|| BackendError::Storage(format!("記録に {k} が無い")))
+        };
+        Ok(Some(Record {
+            id: id.clone(),
+            body: unhex(field("body")?)?,
+            origin: field("origin")?.clone(),
+            content_hash: field("hash")?.clone(),
+        }))
+    }
+
+    /// 提案のノードを作る書き込みを `b` に足す。`lock` を持っている間だけ呼ぶ。
+    fn stage_proposal(
+        &self,
+        b: &mut Batch,
+        by: &ActorId,
+        cands: &[Candidate],
+    ) -> BResult<ProposalId> {
+        let id = self.counter("seq_proposal")? + 1;
+        let n = node("proposal", &id.to_string());
+        Self::declare(b, &n, "Proposal");
+        self.set(b, &n, "by", by.as_str())?;
+        self.set(b, &n, "payload", wire::encode_candidates(cands)?)?;
+        self.set(b, &n, "state", "open")?;
+        let meta = Self::meta();
+        Self::declare(b, &meta, "Meta");
+        self.set(b, &meta, "seq_proposal", id.to_string())?;
+        Ok(ProposalId(id))
+    }
+
+    fn put_proposal_now(&self, by: &ActorId, cands: &[Candidate]) -> BResult<ProposalId> {
+        let _g = self.lock()?;
+        let mut b = Batch::default();
+        let id = self.stage_proposal(&mut b, by, cands)?;
+        self.commit(b)?;
+        Ok(id)
+    }
+
+    fn proposal_now(&self, id: ProposalId) -> BResult<Option<Proposal>> {
+        let n = node("proposal", &id.0.to_string());
+        if !self.exists(&n)? {
+            return Ok(None);
+        }
+        Ok(Some(self.proposal_from(&n)?))
+    }
+
+    fn proposals_now(&self, state: ProposalState) -> BResult<Vec<Proposal>> {
+        let mut nodes = self.nodes_with("state", state_str(state))?;
+        nodes.retain(|n| n.as_str().contains(":e:proposal:"));
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        nodes.iter().map(|n| self.proposal_from(n)).collect()
+    }
+
+    fn close_proposal_now(
+        &self,
+        id: ProposalId,
+        to: ProposalState,
+        d: ProposalDecision,
+    ) -> BResult<()> {
+        if !matches!(to, ProposalState::Withdrawn | ProposalState::Rejected) {
+            return Err(BackendError::Storage(
+                "Confirmed への遷移は apply の中だけ".into(),
+            ));
+        }
+        let _g = self.lock()?;
+        let n = node("proposal", &id.0.to_string());
+        if !self.exists(&n)? {
+            return Err(BackendError::NotFound(format!("提案 {}", id.0)));
+        }
+        if self.get(&n, "state")?.as_deref() != Some("open") {
+            return Err(BackendError::ProposalNotOpen(id));
+        }
+        let mut b = Batch::default();
+        self.set(&mut b, &n, "state", state_str(to))?;
+        self.set(&mut b, &n, "dec_by", d.by.as_str())?;
+        if let Some(r) = &d.reason {
+            self.set(&mut b, &n, "dec_reason", wire::encode_basis(r)?)?;
+        }
+        self.set(&mut b, &n, "dec_at", d.at.to_string())?;
+        // 衝突の結び付けを同じ単位で外し、外した提案を残す（衝突は Open のまま）
+        for c in self.nodes_with("pending", &id.0.to_string())? {
+            self.unset(&mut b, &c, "pending")?;
+            let mut rejected = match self.get(&c, "rejected")? {
+                Some(s) => parse_ids(&s)?,
+                None => Vec::new(),
+            };
+            rejected.push(id);
+            self.set(&mut b, &c, "rejected", ids_str(&rejected))?;
+        }
+        self.commit(b)
+    }
+
+    fn facts_now(&self, q: &FactQuery, at: Option<VersionNo>) -> BResult<Vec<RawStoredFact>> {
+        let nodes = if let Some(s) = &q.subject {
+            self.nodes_with("s", s.as_str())?
+        } else if let Some(p) = &q.predicate {
+            self.nodes_with("p", p.as_str())?
+        } else {
+            self.nodes_of("Row")?
+        };
+        let mut rows = self.rows_where(nodes, at)?;
+        rows.retain(|r| {
+            q.subject.as_ref().is_none_or(|s| *s == r.subject)
+                && q.predicate.as_ref().is_none_or(|p| *p == r.predicate)
+        });
+        Ok(rows)
+    }
+
+    fn facts_by_source_now(
+        &self,
+        rec: &RecordId,
+        loc: Option<&Location>,
+        at: Option<VersionNo>,
+    ) -> BResult<Vec<RawStoredFact>> {
+        let mut rows = self.rows_where(self.nodes_with("rec", rec.as_str())?, at)?;
+        rows.retain(|r| loc.is_none_or(|l| l.as_str() == r.source.location));
+        Ok(rows)
+    }
+
+    fn links_now(&self, f: &LinkFilter, at: Option<VersionNo>) -> BResult<Vec<RawIdentityLink>> {
+        let mut out = Vec::new();
+        for n in self.nodes_of("Link")? {
+            let l = self.link_from(&n)?;
+            if f.individual
+                .as_ref()
+                .is_some_and(|i| l.a != *i && l.b != *i)
+            {
+                continue;
+            }
+            let ok = match at {
+                None => f.include_revoked || l.revoked.is_none(),
+                Some(v) => {
+                    l.introduced <= v && (f.include_revoked || l.revoked.is_none_or(|r| v < r))
+                }
+            };
+            if ok {
+                out.push(l);
+            }
+        }
+        Ok(out)
+    }
+
+    fn changes_now(&self, since: Option<VersionNo>) -> BResult<Vec<Change>> {
+        let mut out = Vec::new();
+        for n in self.nodes_of("Change")? {
+            let p = self.props(&n)?;
+            let field = |k: &str| -> BResult<&String> {
+                p.get(k)
+                    .ok_or_else(|| BackendError::Storage(format!("変更に {k} が無い")))
+            };
+            let version = VersionNo(num(field("version")?)?);
+            if since.is_some_and(|s| version <= s) {
+                continue;
+            }
+            out.push(Change {
+                id: ChangeId(tail_num(n.as_str())),
+                version,
+                proposal: ProposalId(num(field("proposal")?)?),
+                proposed_by: ActorId::new(field("proposed_by")?.clone()).map_err(st)?,
+                decided_by: ActorId::new(field("decided_by")?.clone()).map_err(st)?,
+                at: num(field("at")?)?,
+                kinds: parse_kinds(field("kinds")?),
+            });
+        }
+        Ok(out)
+    }
+
+    fn put_conflict_now(&self, c: &NewConflict) -> BResult<ConflictId> {
+        let _g = self.lock()?;
+        let id = self.counter("seq_conflict")? + 1;
+        let n = node("conflict", &id.to_string());
+        let mut b = Batch::default();
+        Self::declare(&mut b, &n, "Conflict");
+        self.set(&mut b, &n, "target", target_str(&c.target))?;
+        self.set(&mut b, &n, "kind", kind_str(&c.kind))?;
+        self.set(
+            &mut b,
+            &n,
+            "payload",
+            wire::encode_conflict_payload(&c.candidates, &c.basis)?,
+        )?;
+        self.set(&mut b, &n, "status", "open")?;
+        let meta = Self::meta();
+        Self::declare(&mut b, &meta, "Meta");
+        self.set(&mut b, &meta, "seq_conflict", id.to_string())?;
+        self.commit(b)?;
+        Ok(ConflictId(id))
+    }
+
+    fn conflicts_now(&self, s: ConflictStatus) -> BResult<Vec<Conflict>> {
+        let mut nodes = self.nodes_with("status", status_str(s))?;
+        nodes.retain(|n| n.as_str().contains(":e:conflict:"));
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        nodes.iter().map(|n| self.conflict_from(n)).collect()
+    }
+
+    /// 衝突が `Open` で未結び付けであることを確かめる。
+    fn check_attachable(&self, cn: &NamedNode, id: ConflictId) -> BResult<()> {
+        if !self.exists(cn)? {
+            return Err(BackendError::NotFound(format!("衝突 {}", id.0)));
+        }
+        if self.get(cn, "status")?.as_deref() != Some("open") || self.get(cn, "pending")?.is_some()
+        {
+            return Err(BackendError::ConflictState(id));
+        }
+        Ok(())
+    }
+
+    fn attach_proposal_now(&self, id: ConflictId, p: ProposalId) -> BResult<()> {
+        let _g = self.lock()?;
+        let cn = node("conflict", &id.0.to_string());
+        self.check_attachable(&cn, id)?;
+        let pn = node("proposal", &p.0.to_string());
+        if !self.exists(&pn)? {
+            return Err(BackendError::NotFound(format!("提案 {}", p.0)));
+        }
+        if self.get(&pn, "state")?.as_deref() != Some("open") {
+            return Err(BackendError::ProposalNotOpen(p));
+        }
+        let mut b = Batch::default();
+        self.set(&mut b, &cn, "pending", p.0.to_string())?;
+        self.commit(b)
+    }
+
+    fn put_proposal_attached_now(
+        &self,
+        by: &ActorId,
+        cands: &[Candidate],
+        id: ConflictId,
+    ) -> BResult<ProposalId> {
+        let _g = self.lock()?;
+        let cn = node("conflict", &id.0.to_string());
+        self.check_attachable(&cn, id)?;
+        let mut b = Batch::default();
+        let pid = self.stage_proposal(&mut b, by, cands)?;
+        self.set(&mut b, &cn, "pending", pid.0.to_string())?;
+        self.commit(b)?;
+        Ok(pid)
+    }
+
+    fn resolve_conflict_now(
+        &self,
+        id: ConflictId,
+        r: &ResolutionRecord,
+        expected: ConflictStatus,
+    ) -> BResult<()> {
+        let _g = self.lock()?;
+        let cn = node("conflict", &id.0.to_string());
+        if !self.exists(&cn)? {
+            return Err(BackendError::NotFound(format!("衝突 {}", id.0)));
+        }
+        // 解くのは Open からだけ。期待する状態が現在と違う、または提案が結び付いていれば書かない（契約 8）
+        if expected != ConflictStatus::Open
+            || self.get(&cn, "status")?.as_deref() != Some(status_str(expected))
+            || self.get(&cn, "pending")?.is_some()
+        {
+            return Err(BackendError::ConflictState(id));
+        }
+        let mut b = Batch::default();
+        self.write_resolution(&mut b, &cn, r)?;
+        self.commit(b)
+    }
+
+    fn export_now(&self, fmt: ExportFormat, at: Option<VersionNo>) -> BResult<Vec<u8>> {
+        // 事実ごとに、出典を名前にしたグラフへ入れる。出典を落とさない。
+        let out = OxStore::new().map_err(st)?;
+        let named = |s: &str| NamedNode::new(s.to_string()).map_err(st);
+        for r in self.rows_where(self.nodes_of("Row")?, at)? {
+            let graph = named(&format!(
+                "{NS}source:{}:{}",
+                pct(r.source.record.as_str()),
+                pct(&r.source.location)
+            ))?;
+            let object: OxTerm = match &r.object {
+                RawTerm::Iri(i) => named(i.as_str())?.into(),
+                RawTerm::Plain(v) => OxLiteral::new_simple_literal(v.clone()).into(),
+                RawTerm::Lang { value, lang } => {
+                    OxLiteral::new_language_tagged_literal(value.clone(), lang.clone())
+                        .map_err(st)?
+                        .into()
+                }
+                RawTerm::Typed { value, datatype } => {
+                    OxLiteral::new_typed_literal(value.clone(), named(datatype.as_str())?).into()
+                }
+                RawTerm::NoRecord => named(&format!("{NS}no-record"))?.into(),
+            };
+            out.insert(&Quad::new(
+                named(r.subject.as_str())?,
+                named(r.predicate.as_str())?,
+                object,
+                GraphName::NamedNode(graph),
+            ))
+            .map_err(st)?;
+        }
+        let format = match fmt {
+            ExportFormat::NQuads => RdfFormat::NQuads,
+            ExportFormat::TriG => RdfFormat::TriG,
+            ExportFormat::JsonLd => RdfFormat::JsonLd {
+                profile: JsonLdProfileSet::empty(),
+            },
+        };
+        out.dump_to_writer(format, Vec::new()).map_err(st)
+    }
+}
+
+impl Backend for OxigraphBackend {
+    async fn apply(&self, cs: ChangeSet, expected: VersionNo) -> BResult<AppliedChange> {
+        self.apply_now(cs, expected)
+    }
+
+    async fn put_record(&self, rec: NewRecord) -> BResult<RecordId> {
+        self.put_record_now(rec)
+    }
+
+    async fn record(&self, id: &RecordId) -> BResult<Option<Record>> {
+        self.record_now(id)
+    }
+
+    async fn put_proposal(&self, by: ActorId, cands: Vec<Candidate>) -> BResult<ProposalId> {
+        self.put_proposal_now(&by, &cands)
+    }
+
+    async fn proposal(&self, id: ProposalId) -> BResult<Option<Proposal>> {
+        self.proposal_now(id)
+    }
+
+    async fn proposals(&self, state: ProposalState) -> BResult<Vec<Proposal>> {
+        self.proposals_now(state)
+    }
+
+    async fn close_proposal(
+        &self,
+        id: ProposalId,
+        to: ProposalState,
+        d: ProposalDecision,
+    ) -> BResult<()> {
+        self.close_proposal_now(id, to, d)
+    }
+
+    async fn version(&self) -> BResult<VersionNo> {
+        Ok(VersionNo(self.counter("version")?))
+    }
+
+    async fn facts(&self, q: &FactQuery, at: Option<VersionNo>) -> BResult<Vec<RawStoredFact>> {
+        self.facts_now(q, at)
+    }
+
+    async fn facts_by_source(
+        &self,
+        rec: &RecordId,
+        loc: Option<&Location>,
+        at: Option<VersionNo>,
+    ) -> BResult<Vec<RawStoredFact>> {
+        self.facts_by_source_now(rec, loc, at)
+    }
+
+    async fn links(&self, f: LinkFilter, at: Option<VersionNo>) -> BResult<Vec<RawIdentityLink>> {
+        self.links_now(&f, at)
+    }
+
+    async fn changes(&self, since: Option<VersionNo>) -> BResult<Vec<Change>> {
+        self.changes_now(since)
+    }
+
+    async fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> BResult<()> {
+        self.attach_proposal_now(id, p)
+    }
+
+    async fn put_proposal_attached(
+        &self,
+        by: ActorId,
+        cands: Vec<Candidate>,
+        id: ConflictId,
+    ) -> BResult<ProposalId> {
+        self.put_proposal_attached_now(&by, &cands, id)
+    }
+
+    async fn put_conflict(&self, c: NewConflict) -> BResult<ConflictId> {
+        self.put_conflict_now(&c)
+    }
+
+    async fn conflicts(&self, st: ConflictStatus) -> BResult<Vec<Conflict>> {
+        self.conflicts_now(st)
+    }
+
+    async fn resolve_conflict(
+        &self,
+        id: ConflictId,
+        r: ResolutionRecord,
+        expected: ConflictStatus,
+    ) -> BResult<()> {
+        self.resolve_conflict_now(id, &r, expected)
+    }
+
+    async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> BResult<Vec<u8>> {
+        self.export_now(fmt, at)
+    }
+}

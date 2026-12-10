@@ -84,6 +84,17 @@ string_id!(
     TypeId,
     "TypeId"
 );
+
+impl TypeId {
+    /// 型の定義を表す事実の主語になる IRI。
+    ///
+    /// # Panics
+    /// 起きない（`TypeId` は空でないので、接頭辞をつけた IRI も空でない）。
+    #[must_use]
+    pub fn iri(&self) -> Iri {
+        Iri(format!("urn:ontologic:type:{}", self.0))
+    }
+}
 string_id!(
     /// 述語・型・個体の項。内部表現は RDF の IRI と互換。
     Iri,
@@ -151,6 +162,30 @@ impl IndividualId {
     pub fn local(&self) -> &str {
         &self.local
     }
+
+    /// 事実の主語に使う IRI。名前空間と名前を別々にパーセント符号化して並べるので、
+    /// 名前空間が違えば（同名でも）違う IRI になる。
+    #[must_use]
+    pub fn iri(&self) -> Iri {
+        Iri(format!(
+            "urn:ontologic:ind:{}:{}",
+            pct(self.ns.as_str()),
+            pct(&self.local)
+        ))
+    }
+}
+
+/// 英数字と `-._~` 以外をパーセント符号化する（`:` も符号化するので、区切りに使える）。
+pub(crate) fn pct(s: &str) -> String {
+    use std::fmt::Write as _;
+    s.bytes().fold(String::new(), |mut o, b| {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            o.push(char::from(b));
+        } else {
+            let _ = write!(o, "%{b:02X}");
+        }
+        o
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +200,30 @@ pub struct Actor {
     pub kind: ActorKind,
 }
 
+impl Actor {
+    /// 人の主体。
+    ///
+    /// # Errors
+    /// 識別子が空（空白だけ）なら `ModelError::Empty`。
+    pub fn human(id: impl Into<String>) -> Result<Self, ModelError> {
+        Ok(Self {
+            id: ActorId::new(id)?,
+            kind: ActorKind::Human,
+        })
+    }
+
+    /// エージェントの主体。
+    ///
+    /// # Errors
+    /// 識別子が空（空白だけ）なら `ModelError::Empty`。
+    pub fn agent(id: impl Into<String>) -> Result<Self, ModelError> {
+        Ok(Self {
+            id: ActorId::new(id)?,
+            kind: ActorKind::Agent,
+        })
+    }
+}
+
 /// 人の確認を経た承認者。`confirm` はこの型だけを受ける（§4.3 の 1）。
 ///
 /// 人であることは呼び出す側の申告で、ライブラリは確かめられない（§4.3 の限界）。
@@ -172,6 +231,12 @@ pub struct Actor {
 pub struct Approver(Actor);
 
 impl Approver {
+    /// 承認者の主体の識別子。
+    #[must_use]
+    pub fn id(&self) -> &ActorId {
+        &self.0.id
+    }
+
     /// # Errors
     /// `kind` が `Human` でなければ `ModelError::NotHuman`。
     pub fn human(actor: Actor) -> Result<Self, ModelError> {
@@ -199,7 +264,6 @@ pub struct Source {
 
 impl Source {
     /// 記録の登録を確かめた側（`Store`）だけが呼ぶ。
-    #[allow(dead_code, reason = "Store（#8 の次の段）が使う。型だけ先に置く")]
     pub(crate) fn issue(record: RecordId, location: Location) -> Self {
         Self { record, location }
     }
@@ -314,9 +378,19 @@ impl Basis {
     }
 }
 
+/// 型の変更。`add` の事実の主語は `type_id.iri()` でなければならない（`Store::propose` が検査する）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeChange {
+    pub type_id: TypeId,
+    pub add: Vec<Fact>,
+    pub retract: Vec<FactKey>,
+    /// 取り消しの根拠。
+    pub basis: Source,
+}
+
 /// 提案の中の 1 件の変更。確定層に入る変更はすべてこれを通る（§4.1）。
 ///
-/// `ChangeType`・`Split` の中身は #8 の後段で定義する。
+/// `Split` の中身は #8 の後段で定義する（MVP に必須でない。決定の記録 0022）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Candidate {
     AddFact(Fact),
@@ -324,6 +398,8 @@ pub enum Candidate {
         key: FactKey,
         basis: Source,
     },
+    /// 型の追加・変更。型の定義は事実で、追加と取り消しで表す。
+    ChangeType(TypeChange),
     ClaimIdentity {
         a: IndividualId,
         b: IndividualId,

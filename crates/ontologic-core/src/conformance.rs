@@ -1,0 +1,981 @@
+//! バックエンドの適合試験（`docs/library-api.md` §7.4）。
+//!
+//! 特定のバックエンドに依らない関数として書く。`conformance(|| MyBackend::new()).await` で、`Backend` の契約
+//! 1〜9 と、`Store` が担保する不変条件（出典・分離・人の確認・衝突）を確かめる。同じ関数に、別のバックエンド
+//! （SQLite のアダプタなど）をそのまま通す。失敗は `panic!` で示す。
+//!
+//! ランタイムに依らない。バックエンドの future が `await` を挟まずに終わるなら、`block_on` で足りる。
+
+use std::fmt::Debug;
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+
+use crate::backend::{
+    Backend, BackendError, Change, ChangeKind, ChangeSet, ConflictKind, ConflictStatus,
+    ConflictTarget, FactQuery, LinkFilter, NewConflict, NewRecord, ProposalState,
+};
+use crate::error::Error;
+use crate::model::{
+    Actor, ActorId, Approver, Basis, Candidate, Fact, IndividualId, Iri, Literal, Location,
+    ModelError, Namespace, ProposalId, RecordId, Source, Term, TypeChange, TypeId, VersionNo,
+};
+use crate::store::{ConflictPolicy, PolicyOutcome, Store};
+use crate::view::Resolution;
+
+/// ランタイム無しで future を最後まで進める。`Pending` を返さずに終わる future 専用（バックエンドが
+/// 実行器に処理を渡す場合は、そのランタイムの `block_on` を使う）。
+pub fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+fn must<T, E: Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => panic!("成功するはずが失敗: {e:?}"),
+    }
+}
+
+async fn amust<T, E: Debug>(r: impl Future<Output = Result<T, E>>) -> T {
+    must(r.await)
+}
+
+async fn ais_err<T: Debug>(r: impl Future<Output = Result<T, Error>>, want: &Error) {
+    match r.await {
+        Err(e) if e == *want => {}
+        other => panic!("{want:?} を期待したが {other:?}"),
+    }
+}
+
+fn rid(s: &str) -> RecordId {
+    must(RecordId::new(s))
+}
+
+fn loc(s: &str) -> Location {
+    must(Location::new(s))
+}
+
+fn aid(s: &str) -> ActorId {
+    must(ActorId::new(s))
+}
+
+fn tid(s: &str) -> TypeId {
+    must(TypeId::new(s))
+}
+
+fn iri(s: impl Into<String>) -> Iri {
+    must(Iri::new(s))
+}
+
+fn active() -> LinkFilter {
+    LinkFilter {
+        individual: None,
+        include_revoked: false,
+    }
+}
+
+fn all_links() -> LinkFilter {
+    LinkFilter {
+        individual: None,
+        include_revoked: true,
+    }
+}
+
+struct Ctx<B: Backend> {
+    store: Store<B>,
+    alice: Actor,
+    bob: Actor,
+}
+
+impl<B: Backend> Ctx<B> {
+    async fn new(store: Store<B>) -> Self {
+        let c = Ctx {
+            store,
+            alice: must(Actor::agent("alice")),
+            bob: must(Actor::human("bob")),
+        };
+        for r in ["r1", "r2"] {
+            amust(c.store.register_record(NewRecord {
+                body: format!("原文 {r}").into_bytes(),
+                origin: format!("test/{r}"),
+                content_hash: r.to_string(),
+            }))
+            .await;
+        }
+        c
+    }
+
+    fn approver(&self) -> Approver {
+        must(Approver::human(self.bob.clone()))
+    }
+
+    async fn src(&self, rec: &str, at: &str) -> Source {
+        amust(self.store.source(&rid(rec), loc(at))).await
+    }
+
+    fn ind(&self, ns: &str, local: &str) -> IndividualId {
+        must(IndividualId::new(must(Namespace::new(ns)), local))
+    }
+
+    async fn fact(&self, s: &IndividualId, p: &str, o: &str, at: &str) -> Fact {
+        Fact::new(
+            s.iri(),
+            iri(format!("urn:test:{p}")),
+            Term::Literal(Literal::Plain(o.to_string())),
+            self.src("r1", at).await,
+        )
+    }
+
+    async fn propose_confirm(&self, cands: Vec<Candidate>) -> Change {
+        let id = amust(self.store.propose(&self.alice, cands)).await;
+        amust(self.store.confirm(id, &self.approver())).await
+    }
+
+    async fn all_facts(&self, at: Option<VersionNo>) -> usize {
+        amust(self.store.facts(&FactQuery::default(), at))
+            .await
+            .len()
+    }
+}
+
+/// 適合試験のすべて。`make` は空のバックエンドを返す。
+pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
+    let new = || async { Ctx::new(Store::with_backend(make())).await };
+    source_is_required(&new().await).await;
+    proposal_and_confirmation_are_separate(&new().await).await;
+    proposer_and_approver_are_separate(&new().await).await;
+    facts_are_versioned_and_past_reads_are_stable(&new().await).await;
+    retract_and_duplicate_rules(&new().await).await;
+    type_change_has_source_and_version(&new().await).await;
+    identity_is_a_revocable_link_with_basis(&new().await).await;
+    revoke_keeps_proposer(&new().await).await;
+    open_identity_conflict_blocks_link_on_individual(&new().await).await;
+    conflict_on_link_blocks_revoke(&new().await).await;
+    conflict_policy_rules(&make).await;
+    conflict_follows_its_proposal(&make).await;
+    proposal_transitions_are_exclusive(&new().await).await;
+    apply_contracts(&new().await).await;
+    concurrent_confirms_keep_one_active_row(&make).await;
+    export_keeps_sources(&new().await).await;
+}
+
+async fn source_is_required<B: Backend>(c: &Ctx<B>) {
+    // 未登録の記録を指す出典は発行されない（出典のない事実は作れない）
+    ais_err(
+        c.store.source(&rid("none"), loc("p.1")),
+        &Error::UnknownRecord(rid("none")),
+    )
+    .await;
+    // 「記録なし」の事実にも出典が要る
+    let a = c.ind("A", "tanaka");
+    let f = Fact::new(
+        a.iri(),
+        iri("urn:test:assignee"),
+        Term::NoRecord,
+        c.src("r1", "p.1").await,
+    );
+    c.propose_confirm(vec![Candidate::AddFact(f)]).await;
+    let rows = amust(c.store.facts(&FactQuery::default(), None)).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].fact.object(), &Term::NoRecord);
+    assert_eq!(rows[0].fact.source().record(), &rid("r1"));
+}
+
+async fn proposal_and_confirmation_are_separate<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "tanaka");
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::AddFact(c.fact(&a, "name", "田中", "p.1").await)],
+    ))
+    .await;
+    // 提案層の事実は確定層に現れない
+    assert_eq!(c.all_facts(None).await, 0);
+    assert_eq!(amust(c.store.version()).await, VersionNo(0));
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
+    let ch = amust(c.store.confirm(id, &c.approver())).await;
+    assert_eq!(ch.version, VersionNo(1));
+    assert_eq!(c.all_facts(None).await, 1);
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 0);
+    assert_eq!(
+        amust(c.store.proposals(ProposalState::Confirmed))
+            .await
+            .len(),
+        1
+    );
+    // 確定した提案は再び確定できない
+    ais_err(
+        c.store.confirm(id, &c.approver()),
+        &Error::ProposalNotOpen(id),
+    )
+    .await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+}
+
+async fn proposer_and_approver_are_separate<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "tanaka");
+    // 人が提案し、同じ人が承認することはできない
+    let id = amust(c.store.propose(
+        &c.bob,
+        vec![Candidate::AddFact(c.fact(&a, "name", "田中", "p.1").await)],
+    ))
+    .await;
+    ais_err(c.store.confirm(id, &c.approver()), &Error::SelfApproval).await;
+    ais_err(
+        c.store
+            .reject(id, &c.approver(), Basis::Statement("理由".into())),
+        &Error::SelfApproval,
+    )
+    .await;
+    assert_eq!(c.all_facts(None).await, 0);
+    // エージェントは承認者になれない
+    assert_eq!(Approver::human(c.alice.clone()), Err(ModelError::NotHuman));
+    // 空の根拠・空の提案は拒む
+    ais_err(c.store.propose(&c.alice, vec![]), &Error::EmptyProposal).await;
+    ais_err(
+        c.store.propose(
+            &c.alice,
+            vec![Candidate::ClaimIdentity {
+                a: c.ind("A", "x"),
+                b: c.ind("B", "x"),
+                basis: Basis::Statement("  ".into()),
+            }],
+        ),
+        &Error::EmptyBasis,
+    )
+    .await;
+    ais_err(
+        c.store.propose(
+            &c.alice,
+            vec![Candidate::ClaimIdentity {
+                a: c.ind("A", "x"),
+                b: c.ind("A", "x"),
+                basis: Basis::Statement("同じ".into()),
+            }],
+        ),
+        &Error::SelfLink,
+    )
+    .await;
+}
+
+async fn facts_are_versioned_and_past_reads_are_stable<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "tanaka");
+    let f1 = c.fact(&a, "name", "田中", "p.1").await;
+    c.propose_confirm(vec![Candidate::AddFact(f1.clone())])
+        .await; // 版 1
+    let at1 = c.all_facts(Some(VersionNo(1))).await;
+    c.propose_confirm(vec![Candidate::AddFact(
+        c.fact(&a, "role", "PM", "p.2").await,
+    )])
+    .await; // 版 2
+    c.propose_confirm(vec![Candidate::Retract {
+        key: f1.key(),
+        basis: c.src("r2", "p.9").await,
+    }])
+    .await; // 版 3
+    // 過去の版の読み取りは、あとから取り下げがあっても変わらない
+    assert_eq!(c.all_facts(Some(VersionNo(1))).await, at1);
+    assert_eq!(c.all_facts(Some(VersionNo(2))).await, 2);
+    assert_eq!(c.all_facts(Some(VersionNo(3))).await, 1);
+    assert_eq!(c.all_facts(None).await, 1);
+    // 取り下げた行は消えない（retracted の版が付く）
+    let rows = amust(c.store.facts(&FactQuery::default(), Some(VersionNo(2)))).await;
+    assert!(rows.iter().any(|r| r.retracted == Some(VersionNo(3))));
+    // 出典から事実へ
+    let by = amust(c.store.facts_by_source(&rid("r1"), Some(&loc("p.2")), None)).await;
+    assert_eq!(by.len(), 1);
+    // 変更の履歴は提案者・承認者・版を持つ
+    let changes = amust(c.store.changes(None)).await;
+    assert_eq!(changes.len(), 3);
+    assert!(
+        changes
+            .iter()
+            .all(|x| x.proposed_by.as_str() == "alice" && x.decided_by.as_str() == "bob")
+    );
+    assert_eq!(amust(c.store.changes(Some(VersionNo(2)))).await.len(), 1);
+}
+
+async fn retract_and_duplicate_rules<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "tanaka");
+    let f = c.fact(&a, "name", "田中", "p.1").await;
+    c.propose_confirm(vec![Candidate::AddFact(f.clone())]).await;
+    // 同じ組が有効なまま確定済みなら、提案全体が拒まれる
+    let dup = amust(c.store.propose(
+        &c.alice,
+        vec![
+            Candidate::AddFact(c.fact(&a, "role", "PM", "p.2").await),
+            Candidate::AddFact(f.clone()),
+        ],
+    ))
+    .await;
+    ais_err(
+        c.store.confirm(dup, &c.approver()),
+        &Error::AlreadyConfirmed,
+    )
+    .await;
+    assert_eq!(c.all_facts(None).await, 1);
+    // 同じ事実が別の出典に支えられるときは別の行
+    c.propose_confirm(vec![Candidate::AddFact(Fact::new(
+        f.subject().clone(),
+        f.predicate().clone(),
+        f.object().clone(),
+        c.src("r1", "p.7").await,
+    ))])
+    .await;
+    assert_eq!(c.all_facts(None).await, 2);
+    // 取り下げ → 再確定は新しい行
+    c.propose_confirm(vec![Candidate::Retract {
+        key: f.key(),
+        basis: c.src("r2", "p.1").await,
+    }])
+    .await;
+    c.propose_confirm(vec![Candidate::AddFact(f.clone())]).await;
+    assert_eq!(c.all_facts(None).await, 2);
+    let all = amust(c.store.facts(&FactQuery::default(), Some(VersionNo(2)))).await;
+    assert_eq!(all.len(), 2);
+    // 取り下げの版では、取り下げた行は見えない
+    assert_eq!(c.all_facts(Some(VersionNo(3))).await, 1);
+    // 有効な行が無いものの取り下げは NotFound
+    let gone = c.fact(&a, "name", "存在しない", "p.99").await;
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::Retract {
+            key: gone.key(),
+            basis: c.src("r2", "p.1").await,
+        }],
+    ))
+    .await;
+    match c.store.confirm(id, &c.approver()).await {
+        Err(Error::NotFound(_)) => {}
+        other => panic!("NotFound を期待したが {other:?}"),
+    }
+}
+
+async fn type_change_has_source_and_version<B: Backend>(c: &Ctx<B>) {
+    let t = tid("Task");
+    let def = Fact::new(
+        t.iri(),
+        iri("urn:test:property"),
+        Term::Literal(Literal::Plain("assignee".into())),
+        c.src("r1", "p.1").await,
+    );
+    let ch = c
+        .propose_confirm(vec![Candidate::ChangeType(TypeChange {
+            type_id: t.clone(),
+            add: vec![def.clone()],
+            retract: vec![],
+            basis: c.src("r1", "p.1").await,
+        })])
+        .await;
+    assert_eq!(ch.kinds, vec![ChangeKind::TypeChange]);
+    assert_eq!(ch.version, VersionNo(1));
+    // 型の変更は上書きでなく、取り下げと追加で表す
+    let def2 = Fact::new(
+        t.iri(),
+        iri("urn:test:property"),
+        Term::Literal(Literal::Plain("owner".into())),
+        c.src("r2", "p.2").await,
+    );
+    c.propose_confirm(vec![Candidate::ChangeType(TypeChange {
+        type_id: t.clone(),
+        add: vec![def2],
+        retract: vec![def.key()],
+        basis: c.src("r2", "p.2").await,
+    })])
+    .await;
+    assert_eq!(c.all_facts(Some(VersionNo(1))).await, 1);
+    assert_eq!(c.all_facts(None).await, 1);
+    // 主語が型の IRI と違う定義は拒む
+    let bad = Fact::new(
+        c.ind("A", "x").iri(),
+        iri("urn:test:property"),
+        Term::NoRecord,
+        c.src("r1", "p.1").await,
+    );
+    match c
+        .store
+        .propose(
+            &c.alice,
+            vec![Candidate::ChangeType(TypeChange {
+                type_id: t,
+                add: vec![bad],
+                retract: vec![],
+                basis: c.src("r1", "p.1").await,
+            })],
+        )
+        .await
+    {
+        Err(Error::InvalidInput(_)) => {}
+        other => panic!("InvalidInput を期待したが {other:?}"),
+    }
+}
+
+async fn identity_is_a_revocable_link_with_basis<B: Backend>(c: &Ctx<B>) {
+    let ta = c.ind("A部", "田中");
+    let tb = c.ind("B部", "田中");
+    assert_ne!(ta, tb);
+    assert_ne!(ta.iri(), tb.iri());
+    // 同名でも、接続が無い限り別の個体
+    let v0 = amust(c.store.identity_view(None)).await;
+    assert!(!v0.same(&ta, &tb));
+    let basis = Basis::Source(c.src("r1", "p.3").await);
+    let ch = c
+        .propose_confirm(vec![Candidate::ClaimIdentity {
+            a: ta.clone(),
+            b: tb.clone(),
+            basis: basis.clone(),
+        }])
+        .await;
+    assert_eq!(ch.kinds, vec![ChangeKind::IdentityClaim]);
+    let v1 = amust(c.store.identity_view(None)).await;
+    assert!(v1.same(&ta, &tb));
+    // 個体は統合されない（2 つの個体のまま、根拠つきの接続が 1 本）
+    let links = amust(c.store.links(active(), None)).await;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].basis, basis);
+    assert_eq!(links[0].proposed_by.as_str(), "alice");
+    assert_eq!(links[0].decided_by.as_str(), "bob");
+    assert_eq!(links[0].introduced, VersionNo(1));
+    // 提案の段階の主張は、読み取りではつながない
+    let tc = c.ind("C部", "田中");
+    amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::ClaimIdentity {
+            a: ta.clone(),
+            b: tc.clone(),
+            basis: Basis::Statement("同じ人".into()),
+        }],
+    ))
+    .await;
+    assert!(!amust(c.store.identity_view(None)).await.same(&ta, &tc));
+    // 取り消すと、現在は別に戻り、過去の版は変わらない
+    let link = links[0].id;
+    c.propose_confirm(vec![Candidate::RevokeIdentity {
+        link,
+        basis: Basis::Statement("別人と分かった".into()),
+    }])
+    .await;
+    assert!(!amust(c.store.identity_view(None)).await.same(&ta, &tb));
+    assert!(
+        amust(c.store.identity_view(Some(VersionNo(1))))
+            .await
+            .same(&ta, &tb)
+    );
+    assert!(
+        !amust(c.store.identity_view(Some(VersionNo(2))))
+            .await
+            .same(&ta, &tb)
+    );
+    // 接続の行は消えない
+    let all = amust(c.store.links(all_links(), None)).await;
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].revoked, Some(VersionNo(2)));
+    // 取り消し済みの接続は、もう一度取り消せない
+    let again = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::RevokeIdentity {
+            link,
+            basis: Basis::Statement("重ねて".into()),
+        }],
+    ))
+    .await;
+    ais_err(
+        c.store.confirm(again, &c.approver()),
+        &Error::AlreadyRevoked,
+    )
+    .await;
+    // 推移的な接続は連結成分ごとに 1 つの代表
+    c.propose_confirm(vec![
+        Candidate::ClaimIdentity {
+            a: ta.clone(),
+            b: tb.clone(),
+            basis: Basis::Statement("再び".into()),
+        },
+        Candidate::ClaimIdentity {
+            a: tb.clone(),
+            b: tc.clone(),
+            basis: Basis::Statement("同じ人".into()),
+        },
+    ])
+    .await;
+    let v = amust(c.store.identity_view(None)).await;
+    assert!(v.same(&ta, &tc));
+    assert_eq!(v.representative(&ta), v.representative(&tc));
+}
+
+/// #44: 取り消しにも提案者が残り、提案者と承認者の分離を後から確かめられる。
+async fn revoke_keeps_proposer<B: Backend>(c: &Ctx<B>) {
+    let ta = c.ind("A", "x");
+    let tb = c.ind("B", "x");
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: ta,
+        b: tb,
+        basis: Basis::Statement("同じ".into()),
+    }])
+    .await;
+    let link = amust(c.store.links(active(), None)).await[0].id;
+    // 取り消しを提案した人は、その取り消しを承認できない
+    let id = amust(c.store.propose(
+        &c.bob,
+        vec![Candidate::RevokeIdentity {
+            link,
+            basis: Basis::Statement("違った".into()),
+        }],
+    ))
+    .await;
+    ais_err(c.store.confirm(id, &c.approver()), &Error::SelfApproval).await;
+    let carol = must(Approver::human(must(Actor::human("carol"))));
+    let ch = amust(c.store.confirm(id, &carol)).await;
+    assert_eq!(ch.proposed_by.as_str(), "bob");
+    assert_eq!(ch.decided_by.as_str(), "carol");
+    assert_eq!(ch.kinds, vec![ChangeKind::IdentityRevoke]);
+    let l = &amust(c.store.links(all_links(), None)).await[0];
+    assert_eq!(l.revoke_proposed_by, Some(aid("bob")));
+    assert_eq!(l.revoked_by, Some(aid("carol")));
+    assert_ne!(l.revoke_proposed_by, l.revoked_by);
+    // 確定した取り消しの履歴にも提案者が残る
+    let last = amust(c.store.changes(None)).await.pop();
+    assert_eq!(
+        last.map(|x| x.proposed_by.as_str().to_string()),
+        Some("bob".to_string())
+    );
+}
+
+fn new_conflict(target: ConflictTarget, kind: ConflictKind) -> NewConflict {
+    NewConflict {
+        target,
+        kind,
+        candidates: vec![],
+        basis: vec![Basis::Statement("検算で見つかった".into())],
+    }
+}
+
+/// #42: 同一性の衝突は、接続がつなぐ個体に開いていれば確定を止める。属性の衝突・無関係な個体の衝突は止めない。
+async fn open_identity_conflict_blocks_link_on_individual<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "tanaka");
+    let b = c.ind("B", "tanaka");
+    let other = c.ind("C", "suzuki");
+    let claim = |a: &IndividualId, b: &IndividualId| Candidate::ClaimIdentity {
+        a: a.clone(),
+        b: b.clone(),
+        basis: Basis::Statement("同じ人".into()),
+    };
+    // 属性の食い違いは衝突にしても確定を止めない
+    let attr = amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(a.clone()),
+        ConflictKind::SourceContradiction,
+    )))
+    .await;
+    // 無関係な個体の同一性の衝突は止めない
+    let unrelated = amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(other),
+        ConflictKind::Identity,
+    )))
+    .await;
+    let ok = amust(c.store.propose(&c.alice, vec![claim(&a, &b)])).await;
+    let ch = amust(c.store.confirm(ok, &c.approver())).await;
+    assert_eq!(ch.version, VersionNo(1));
+    let _ = (attr, unrelated);
+
+    // 端の個体に開いた同一性の衝突があれば止まる（何も書かない）
+    let d = c.ind("D", "sato");
+    let e = c.ind("E", "sato");
+    let blocking = amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(e.clone()),
+        ConflictKind::Identity,
+    )))
+    .await;
+    let id = amust(c.store.propose(&c.alice, vec![claim(&d, &e)])).await;
+    ais_err(c.store.confirm(id, &c.approver()), &Error::OpenConflict).await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
+    // 解決すれば通る
+    amust(c.store.resolve_conflict(
+        blocking,
+        &c.approver(),
+        Resolution {
+            basis: Basis::Statement("同一人物と確認した".into()),
+        },
+    ))
+    .await;
+    let ch = amust(c.store.confirm(id, &c.approver())).await;
+    assert_eq!(ch.version, VersionNo(2));
+    let solved = amust(c.store.conflicts(ConflictStatus::Resolved)).await;
+    assert!(solved.iter().any(|x| {
+        x.id == blocking
+            && x.resolution
+                .as_ref()
+                .is_some_and(|r| r.resolved_by.as_str() == "bob")
+    }));
+}
+
+async fn conflict_on_link_blocks_revoke<B: Backend>(c: &Ctx<B>) {
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: c.ind("A", "x"),
+        b: c.ind("B", "x"),
+        basis: Basis::Statement("同じ".into()),
+    }])
+    .await;
+    let link = amust(c.store.links(active(), None)).await[0].id;
+    // 接続自身への衝突は種別を問わず止める
+    let cid = amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Link(link),
+        ConflictKind::Other("確認待ち".into()),
+    )))
+    .await;
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::RevokeIdentity {
+            link,
+            basis: Basis::Statement("違った".into()),
+        }],
+    ))
+    .await;
+    ais_err(c.store.confirm(id, &c.approver()), &Error::OpenConflict).await;
+    amust(c.store.resolve_conflict(
+        cid,
+        &c.approver(),
+        Resolution {
+            basis: Basis::Statement("確認した".into()),
+        },
+    ))
+    .await;
+    amust(c.store.confirm(id, &c.approver())).await;
+    assert!(amust(c.store.links(active(), None)).await.is_empty());
+    // 同じ衝突を 2 回解けない
+    ais_err(
+        c.store.resolve_conflict(
+            cid,
+            &c.approver(),
+            Resolution {
+                basis: Basis::Statement("もう一度".into()),
+            },
+        ),
+        &Error::ConflictState(cid),
+    )
+    .await;
+}
+
+#[derive(Clone, Copy)]
+enum PolicyKind {
+    Auto,
+    Propose,
+}
+
+struct Fixed(PolicyKind);
+
+impl ConflictPolicy for Fixed {
+    fn id(&self) -> String {
+        "fixed".into()
+    }
+
+    fn assess(&self, c: &crate::backend::Conflict) -> PolicyOutcome {
+        match self.0 {
+            PolicyKind::Auto => PolicyOutcome::AutoResolve(Resolution {
+                basis: Basis::Statement("方針で閉じる".into()),
+            }),
+            PolicyKind::Propose => PolicyOutcome::Propose(c.candidates.clone()),
+        }
+    }
+}
+
+async fn with_policy<B: Backend + 'static>(make: &impl Fn() -> B, k: PolicyKind) -> Ctx<B> {
+    Ctx::new(Store::with_backend(make()).with_policy(Box::new(Fixed(k)))).await
+}
+
+/// 同一性の衝突を方針が黙って閉じることはできない。他の種別は閉じてよく、誰が閉じたかが残る。
+async fn conflict_policy_rules<B: Backend + 'static>(make: &(impl Fn() -> B + Sync)) {
+    let c = with_policy(make, PolicyKind::Auto).await;
+    let a = c.ind("A", "x");
+    match c
+        .store
+        .open_conflict(new_conflict(
+            ConflictTarget::Individual(a.clone()),
+            ConflictKind::Identity,
+        ))
+        .await
+    {
+        Err(Error::PolicyViolation(id)) => {
+            // 衝突はキューに残り、接続の確定も止まる
+            let open = amust(c.store.conflicts(ConflictStatus::Open)).await;
+            assert!(open.iter().any(|x| x.id == id));
+            let claim = amust(c.store.propose(
+                &c.alice,
+                vec![Candidate::ClaimIdentity {
+                    a: a.clone(),
+                    b: c.ind("B", "x"),
+                    basis: Basis::Statement("同じ".into()),
+                }],
+            ))
+            .await;
+            ais_err(c.store.confirm(claim, &c.approver()), &Error::OpenConflict).await;
+        }
+        other => panic!("PolicyViolation を期待したが {other:?}"),
+    }
+    // 他の種別は方針が閉じてよい。解いた主体は方針の id
+    let id = amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(a),
+        ConflictKind::TypeMismatch,
+    )))
+    .await;
+    let solved = amust(c.store.conflicts(ConflictStatus::Resolved)).await;
+    let r = solved
+        .iter()
+        .find(|x| x.id == id)
+        .and_then(|x| x.resolution.clone());
+    assert_eq!(
+        r.map(|r| r.resolved_by.as_str().to_string()),
+        Some("policy:fixed".to_string())
+    );
+    // 確定層は変わらない
+    assert_eq!(amust(c.store.version()).await, VersionNo(0));
+}
+
+/// 衝突は、結び付けた提案の確定と同じ単位で閉じ、却下・取り下げでは結び付けが外れて Open のまま残る。
+async fn conflict_follows_its_proposal<B: Backend + 'static>(make: &(impl Fn() -> B + Sync)) {
+    let c = with_policy(make, PolicyKind::Propose).await;
+    let a = c.ind("A", "tanaka");
+    async fn nc<B: Backend>(c: &Ctx<B>, a: &IndividualId) -> NewConflict {
+        let fact = c.fact(a, "name", "田中", "p.1").await;
+        NewConflict {
+            target: ConflictTarget::Individual(a.clone()),
+            kind: ConflictKind::SourceContradiction,
+            candidates: vec![Candidate::AddFact(fact)],
+            basis: vec![Basis::Statement("2 つの記録が食い違う".into())],
+        }
+    }
+    // 方針の提案が却下されると、結び付けが外れて衝突は Open のまま残る
+    let cid = amust(c.store.open_conflict(nc(&c, &a).await)).await;
+    let open = amust(c.store.conflicts(ConflictStatus::Open)).await;
+    let pid = open
+        .iter()
+        .find(|x| x.id == cid)
+        .and_then(|x| x.pending_proposal)
+        .unwrap_or_else(|| panic!("提案が結び付いていない"));
+    amust(
+        c.store
+            .reject(pid, &c.approver(), Basis::Statement("採らない".into())),
+    )
+    .await;
+    let open = amust(c.store.conflicts(ConflictStatus::Open)).await;
+    let x = open
+        .iter()
+        .find(|x| x.id == cid)
+        .unwrap_or_else(|| panic!("衝突が消えた"));
+    assert_eq!(x.pending_proposal, None);
+    assert_eq!(c.all_facts(None).await, 0);
+    // 提案者は方針（エージェント）なので、人は承認でき、確定と同時に衝突が閉じる
+    let cid2 = amust(c.store.open_conflict(nc(&c, &a).await)).await;
+    let pid2 = amust(c.store.conflicts(ConflictStatus::Open))
+        .await
+        .iter()
+        .find(|x| x.id == cid2)
+        .and_then(|x| x.pending_proposal)
+        .unwrap_or_else(|| panic!("提案が結び付いていない"));
+    let ch = amust(c.store.confirm(pid2, &c.approver())).await;
+    assert_eq!(ch.proposed_by.as_str(), "policy:fixed");
+    let solved = amust(c.store.conflicts(ConflictStatus::Resolved)).await;
+    let r = solved
+        .iter()
+        .find(|x| x.id == cid2)
+        .and_then(|x| x.resolution.clone())
+        .unwrap_or_else(|| panic!("衝突が閉じていない"));
+    assert_eq!(r.resolved_by.as_str(), "bob");
+    assert_eq!(
+        r.proposed_by.as_ref().map(|a| a.as_str()),
+        Some("policy:fixed")
+    );
+    assert_eq!(c.all_facts(None).await, 1);
+}
+
+async fn proposal_transitions_are_exclusive<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "x");
+    let p = async |c: &Ctx<B>, v: &str| {
+        let f = c.fact(&a, "name", v, "p.1").await;
+        amust(c.store.propose(&c.alice, vec![Candidate::AddFact(f)])).await
+    };
+    // 提案者だけが取り下げられる
+    let id = p(c, "1").await;
+    ais_err(c.store.withdraw(id, &c.bob), &Error::NotProposer).await;
+    amust(c.store.withdraw(id, &c.alice)).await;
+    // 取り下げた提案は確定できず、再び遷移もしない
+    ais_err(
+        c.store.confirm(id, &c.approver()),
+        &Error::ProposalNotOpen(id),
+    )
+    .await;
+    ais_err(c.store.withdraw(id, &c.alice), &Error::ProposalNotOpen(id)).await;
+    // 却下した提案は確定できない
+    let id2 = p(c, "2").await;
+    amust(
+        c.store
+            .reject(id2, &c.approver(), Basis::Statement("採らない".into())),
+    )
+    .await;
+    ais_err(
+        c.store.confirm(id2, &c.approver()),
+        &Error::ProposalNotOpen(id2),
+    )
+    .await;
+    assert_eq!(c.all_facts(None).await, 0);
+    assert_eq!(amust(c.store.version()).await, VersionNo(0));
+    // 採番は重ならない
+    let id3 = p(c, "3").await;
+    assert!(id3 > id2 && id2 > id);
+    // 存在しない提案
+    match c.store.confirm(ProposalId(9999), &c.approver()).await {
+        Err(Error::NotFound(_)) => {}
+        other => panic!("NotFound を期待したが {other:?}"),
+    }
+}
+
+/// `Backend` の契約を `Store` の外から直接確かめる（契約 2・3・8・9）。
+async fn apply_contracts<B: Backend>(c: &Ctx<B>) {
+    let a = c.ind("A", "x");
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::AddFact(c.fact(&a, "name", "田中", "p.1").await)],
+    ))
+    .await;
+    let fact = c.fact(&a, "name", "田中", "p.1").await;
+    let cs = || ChangeSet {
+        proposal: id,
+        proposed_by: aid("alice"),
+        decided_by: aid("bob"),
+        at: 0,
+        kinds: vec![ChangeKind::Facts],
+        add_facts: vec![fact.clone()],
+        retract_facts: vec![],
+        claims: vec![],
+        revokes: vec![],
+        resolve_conflicts: vec![],
+        guards: vec![],
+    };
+    // 契約 3: expected が違えば何も書かず Stale
+    assert_eq!(
+        c.store.backend().apply(cs(), VersionNo(5)).await.err(),
+        Some(BackendError::Stale {
+            expected: VersionNo(5),
+            actual: VersionNo(0)
+        })
+    );
+    assert_eq!(c.all_facts(None).await, 0);
+    assert_eq!(amust(c.store.version()).await, VersionNo(0));
+    // 契約 9: 前提が破れていれば何も書かず OpenConflict
+    amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(a.clone()),
+        ConflictKind::Identity,
+    )))
+    .await;
+    let mut guarded = cs();
+    guarded.guards.push(crate::backend::ConflictGuard {
+        target: ConflictTarget::Individual(a.clone()),
+        kind: None,
+    });
+    assert_eq!(
+        c.store.backend().apply(guarded, VersionNo(0)).await.err(),
+        Some(BackendError::OpenConflict(ConflictTarget::Individual(
+            a.clone()
+        )))
+    );
+    assert_eq!(c.all_facts(None).await, 0);
+    // 契約 1: 途中で失敗したら何も残らない（2 件目が重複 → 1 件目も書かれない）
+    let mut dup = cs();
+    dup.add_facts.push(c.fact(&a, "name", "田中", "p.1").await);
+    assert_eq!(
+        c.store.backend().apply(dup, VersionNo(0)).await.err(),
+        Some(BackendError::AlreadyConfirmed)
+    );
+    assert_eq!(c.all_facts(None).await, 0);
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
+    // 契約 2: 成功で版がちょうど 1 つ進む
+    let applied = must(c.store.backend().apply(cs(), VersionNo(0)).await);
+    assert_eq!(applied.change.version, VersionNo(1));
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    // 契約 8: 確定済みの提案は、同じ ChangeSet でも二度は確定できない
+    assert_eq!(
+        c.store.backend().apply(cs(), VersionNo(1)).await.err(),
+        Some(BackendError::ProposalNotOpen(id))
+    );
+    // 契約 8: close_proposal は Confirmed への遷移を受けない
+    assert!(
+        c.store
+            .backend()
+            .close_proposal(
+                id,
+                ProposalState::Confirmed,
+                crate::backend::ProposalDecision {
+                    by: aid("bob"),
+                    reason: None,
+                    at: 0,
+                }
+            )
+            .await
+            .is_err()
+    );
+}
+
+/// 同じ事実を同時に確定しようとしても、有効な行は 1 つだけ（契約 7・8）。
+async fn concurrent_confirms_keep_one_active_row<B: Backend + 'static>(
+    make: &(impl Fn() -> B + Sync),
+) {
+    let c = Ctx::new(Store::with_backend(make())).await;
+    let a = c.ind("A", "x");
+    let mut ids: Vec<ProposalId> = Vec::new();
+    for _ in 0..8 {
+        let f = c.fact(&a, "name", "田中", "p.1").await;
+        ids.push(amust(c.store.propose(&c.alice, vec![Candidate::AddFact(f)])).await);
+    }
+    let approver = c.approver();
+    let results: Vec<Result<Change, Error>> = std::thread::scope(|s| {
+        let hs: Vec<_> = ids
+            .iter()
+            .map(|id| s.spawn(|| block_on(c.store.confirm(*id, &approver))))
+            .collect();
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| panic!("スレッドが落ちた")))
+            .collect()
+    });
+    let ok = results.iter().filter(|r| r.is_ok()).count();
+    assert_eq!(ok, 1, "{results:?}");
+    assert!(
+        results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .all(|e| *e == Error::AlreadyConfirmed)
+    );
+    assert_eq!(c.all_facts(None).await, 1);
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+}
+
+/// 書き出しは、出典を落とさない（出典ごとのグラフに入り、版を指定すれば過去の断面が出る）。
+async fn export_keeps_sources<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    let a = c.ind("A", "tanaka");
+    let f = c.fact(&a, "name", "田中", "p.1").await;
+    c.propose_confirm(vec![Candidate::AddFact(f.clone())]).await;
+    c.propose_confirm(vec![Candidate::Retract {
+        key: f.key(),
+        basis: c.src("r2", "p.9").await,
+    }])
+    .await;
+    for fmt in [
+        ExportFormat::NQuads,
+        ExportFormat::TriG,
+        ExportFormat::JsonLd,
+    ] {
+        let now = amust(c.store.export(fmt, None)).await;
+        let past = amust(c.store.export(fmt, Some(VersionNo(1)))).await;
+        let past = String::from_utf8_lossy(&past).into_owned();
+        assert!(!past.is_empty());
+        // 出典の記録と位置が、グラフの名前として残る
+        assert!(past.contains("r1") && past.contains("p.1"), "{past}");
+        assert!(past.contains("田中"), "{past}");
+        // 取り下げたあとの最新には、その事実が出ない
+        assert!(!String::from_utf8_lossy(&now).contains("田中"));
+    }
+}
