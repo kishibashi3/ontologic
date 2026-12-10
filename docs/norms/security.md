@@ -14,7 +14,7 @@
 | 所有者 | kishibashi3 |
 | 観測 | secret scanning と Dependabot の警告、公開してはいけない情報が書かれた事例 |
 | 見直しの契機 | 上の警告か事例が出たとき。作業者の読める範囲・送れる範囲を変えるとき |
-| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`project.md` v1 |
+| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`project.md` v2 |
 
 ## 2. 根拠
 

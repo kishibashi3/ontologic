@@ -4,7 +4,7 @@
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`docs/norms/project.md` v1 |
+| 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`docs/norms/project.md` v2 |
 
 本書の改訂は issue で提起する。改訂を提起した者は、その改訂を承認しない（根の `CLAUDE.md`「規範の核」第 2 項）。承認と merge の手続きは `docs/norms/project.md` 第 4.2 節に従う。
 
