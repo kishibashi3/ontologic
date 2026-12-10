@@ -338,3 +338,41 @@ fn measure_graphs_and_links() {
         }
     }
 }
+
+/// 写し方の直し（グラフは層×記録、位置は g:meta）の測定。
+/// `cargo test --release -p proto-backend-eval --test stage4_section -- --ignored --nocapture measure_positioned`
+#[test]
+#[ignore = "測定用。件数が多く、debug ビルドでは遅い"]
+fn measure_positioned() {
+    for individuals in [25_000usize, 250_000] {
+        for per_position in [10usize, 1] {
+            let p = Proto::new();
+            let t = std::time::Instant::now();
+            p.load_bulk_confirmed_positioned(individuals, 1000, per_position)
+                .unwrap();
+            let load = t.elapsed();
+            let time = |f: &dyn Fn()| {
+                median(
+                    (0..5)
+                        .map(|_| {
+                            let t = std::time::Instant::now();
+                            f();
+                            t.elapsed()
+                        })
+                        .collect(),
+                )
+            };
+            let sec = time(&|| {
+                p.section_issues(None).unwrap();
+            });
+            let with_pos = time(&|| {
+                p.section_issues_with_position().unwrap();
+            });
+            println!(
+                "MEASURE-POSITIONED facts={} per_position={per_position} graphs={} load={load:?} section={sec:?} section_with_position={with_pos:?}",
+                individuals * 4,
+                individuals.div_ceil(1000)
+            );
+        }
+    }
+}

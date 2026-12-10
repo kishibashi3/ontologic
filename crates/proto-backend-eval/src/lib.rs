@@ -634,6 +634,62 @@ impl Proto {
         loader.commit().map_err(st)
     }
 
+    /// 写し方の直しの測定用（M-A'）。グラフは「層×記録」の粒度（`per_record` 個体ごとに 1 つ）にとどめ、
+    /// 位置は個体ごとに `g:meta` の `<個体> ont:at <位置>` と `<位置> ont:location "…"` で持つ。
+    /// 位置は `per_position` 個体ごとに 1 つ。グラフ数は位置の細かさに依存しない。
+    pub fn load_bulk_confirmed_positioned(
+        &self,
+        individuals: usize,
+        per_record: usize,
+        per_position: usize,
+    ) -> Result<(), Error> {
+        self.load_bulk_confirmed_with(individuals, per_record)?;
+        let m = GraphName::NamedNode(meta()?);
+        let (at, loc) = (ont("at")?, ont("location")?);
+        let mut quads: Vec<Quad> = Vec::with_capacity(individuals + individuals / per_position + 1);
+        for i in 0..individuals {
+            let pos = iri(&format!("{G}pos/{}", i / per_position))?;
+            if i % per_position == 0 {
+                quads.push(Quad::new(
+                    pos.clone(),
+                    loc.clone(),
+                    Literal::new_simple_literal(format!("L{}", i / per_position)),
+                    m.clone(),
+                ));
+            }
+            quads.push(Quad::new(
+                iri(&format!("https://ontologic.example/ex#n{i}"))?,
+                at.clone(),
+                pos,
+                m.clone(),
+            ));
+        }
+        let mut loader = self.store.bulk_loader();
+        loader.load_quads(quads).map_err(st)?;
+        loader.commit().map_err(st)
+    }
+
+    /// 断面に出典の位置を添えた版（課題ごとに位置を 1 つ引く）。
+    pub fn section_issues_with_position(&self) -> Result<usize, Error> {
+        let n = self.version()?;
+        let q = format!(
+            "SELECT ?i ?t ?l WHERE {{
+               GRAPH {m} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v . FILTER(?v <= {n}) }}
+               GRAPH ?g {{ ?i a <{issue}> ; <{title}> ?t }}
+               GRAPH {m} {{ ?i <{at}> ?p . ?p <{loc}> ?l }}
+             }}",
+            m = meta()?,
+            layer = ont("layer")?.as_str(),
+            conf = ont("Confirmed")?.as_str(),
+            intro = ont("introducedIn")?.as_str(),
+            issue = ont("Issue")?.as_str(),
+            title = ont("title")?.as_str(),
+            at = ont("at")?.as_str(),
+            loc = ont("location")?.as_str(),
+        );
+        Ok(self.select(&q)?.len())
+    }
+
     /// 速さの測定用。確定済みの接続を `links` 本、一括で入れる。
     /// 接続は個体 `n{k*step+1}` と `n{k*step+2}` の組（`step` = 個体数 / `links` 以下）。
     pub fn load_bulk_links(&self, individuals: usize, links: usize) -> Result<(), Error> {
