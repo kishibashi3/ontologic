@@ -9,6 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-oxigraph = { version = "0.5.14", default-features = false }
+oxigraph = { version = "0.5.14", default-features = false, features = ["rdf-12"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 

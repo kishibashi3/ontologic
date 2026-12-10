@@ -1,6 +1,7 @@
 //! バックエンド評価（#2 の `docs/backend-eval.md` §2・§5）の試作。Oxigraph のメモリ内ストア上に、
 //! 「提案→接続→確定→断面」の 1 本を書く。コアライブラリの API ではない。
 
+pub mod mapping;
 pub mod sqlite;
 
 use std::collections::HashMap;
@@ -466,7 +467,13 @@ impl Proto {
             title = ont("title")?.as_str(),
             asg = ont("assignee")?.as_str(),
         );
-        let ids = self.identity_map_at(Some(n))?;
+        self.rows_from(&q, Some(n))
+    }
+
+    /// 断面の SELECT（`?i ?t ?a` の順）を実行し、名寄せの代表に寄せた行にする。
+    /// `at` は名寄せ（接続）を見る版。
+    pub(crate) fn rows_from(&self, q: &str, at: Option<u64>) -> Result<Vec<IssueRow>, Error> {
+        let ids = self.identity_map_at(at)?;
         let canon = |t: &Term| -> Option<String> {
             match t {
                 Term::NamedNode(n) => Some(
@@ -479,7 +486,7 @@ impl Proto {
         };
         let no_record = ont("NoRecord")?.as_str().to_owned();
         let mut rows: Vec<IssueRow> = Vec::new();
-        for r in self.select(&q)? {
+        for r in self.select(q)? {
             let (Some(i), Some(Term::Literal(t))) = (&r[0], &r[1]) else {
                 continue;
             };
