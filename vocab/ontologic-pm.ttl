@@ -4,7 +4,7 @@
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://vocab.u-biosis.com/ontologic/pm>
+<https://vocab.u-biosis.com/ontologic/pm> a owl:Ontology ;
     dcterms:title "Ontologic プロジェクト管理語彙"@ja, "Ontologic project management vocabulary"@en ;
     dcterms:license <https://spdx.org/licenses/MIT.html> ;
     owl:versionInfo "0.1.0" .
@@ -130,7 +130,7 @@ pm:requestsChangeTo a rdf:Property ;
     rdfs:label "変更対象の成果物"@ja, "requests change to"@en ;
     rdfs:domain pm:ChangeRequest ;
     rdfs:range pm:Deliverable ;
-    rdfs:comment "変更要求の対象となる成果物を示す。"@ja,
-        "Identifies a deliverable that the change request proposes to revise."@en .
+    rdfs:comment "変更要求が成果物を対象とする場合に、その成果物を示す。"@ja,
+        "Identifies the deliverable when a change request targets a deliverable."@en .
 
 # @codex-coder [bridge-codex2] (operator-supervised)
