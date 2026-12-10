@@ -106,7 +106,7 @@ fn main() {
 
     println!("\n## §9.3 facts_by_source（ms、確定層の件数別、永続、{RUNS} 回の中央値）\n");
     println!("| 確定件数 | 1 記録・1 位置 | 1 記録全体 |\n|---|---|---|");
-    for total in [100_000usize, 1_000_000] {
+    for total in [10_000usize, 100_000] {
         block_on(async {
             let path = tmp(&format!("q{total}"));
             let s = Store::open(&path).expect("open");
@@ -114,8 +114,8 @@ fn main() {
             let alice = Actor::agent("alice").expect("a");
             let bob = Approver::human(Actor::human("bob").expect("b")).expect("h");
             let t = Instant::now();
-            for chunk in 0..total / 10_000 {
-                let c = facts(&s, &recs, chunk * 10_000, 10_000).await;
+            for chunk in 0..total / 1_000 {
+                let c = facts(&s, &recs, chunk * 1_000, 1_000).await;
                 let id = s.propose(&alice, c).await.expect("p");
                 s.confirm(id, &bob).await.expect("c");
             }
