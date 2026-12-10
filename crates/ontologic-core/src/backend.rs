@@ -400,7 +400,7 @@ mod tests {
     use std::sync::Mutex;
     use std::task::{Context, Poll, Waker};
 
-    /// ランタイム無しで future を最後まで進める。
+    /// ランタイム無しで future を最後まで進める。即座に終わる future 専用（`Pending` を返す future を渡すと止まらない）。
     fn block_on<F: Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
         let mut cx = Context::from_waker(Waker::noop());

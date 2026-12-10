@@ -133,24 +133,26 @@ pub enum Basis { Source(Source), Statement(String) } // 根拠。出典、また
 
 ### 4.2 操作
 
+本書の `Store`・`Backend` のメソッドは非同期で書く（コードでは `Backend` は `-> impl Future + Send`、`Store` は `async fn`）。決着は §10（未決・留保）と決定の記録 0013。
+
 ```rust
 impl Store {
     // 記録（出典の指す先）
-    pub fn register_record(&self, rec: NewRecord) -> Result<RecordId, Error>;
-    pub fn source(&self, rec: &RecordId, at: Location) -> Result<Source, Error>;
+    pub async fn register_record(&self, rec: NewRecord) -> Result<RecordId, Error>;
+    pub async fn source(&self, rec: &RecordId, at: Location) -> Result<Source, Error>;
 
     // 提案層
-    pub fn propose(&self, by: &Actor, candidates: Vec<Candidate>) -> Result<ProposalId, Error>;
-    pub fn withdraw(&self, id: ProposalId, by: &Actor) -> Result<(), Error>;   // 提案者が確定前に下げる
-    pub fn reject(&self, id: ProposalId, by: &Approver, reason: Basis) -> Result<(), Error>;
+    pub async fn propose(&self, by: &Actor, candidates: Vec<Candidate>) -> Result<ProposalId, Error>;
+    pub async fn withdraw(&self, id: ProposalId, by: &Actor) -> Result<(), Error>;   // 提案者が確定前に下げる
+    pub async fn reject(&self, id: ProposalId, by: &Approver, reason: Basis) -> Result<(), Error>;
 
     // 確定層
-    pub fn confirm(&self, id: ProposalId, by: &Approver) -> Result<Change, Error>;
+    pub async fn confirm(&self, id: ProposalId, by: &Approver) -> Result<Change, Error>;
 
     // 衝突（§8）
-    pub fn open_conflict(&self, c: NewConflict) -> Result<ConflictId, Error>;
-    pub fn resolve_conflict(&self, id: ConflictId, by: &Approver, r: Resolution) -> Result<(), Error>;
-    pub fn reassess(&self, id: ConflictId) -> Result<PolicyOutcome, Error>;   // 方針を呼び直す唯一の入口（§8）
+    pub async fn open_conflict(&self, c: NewConflict) -> Result<ConflictId, Error>;
+    pub async fn resolve_conflict(&self, id: ConflictId, by: &Approver, r: Resolution) -> Result<(), Error>;
+    pub async fn reassess(&self, id: ConflictId) -> Result<PolicyOutcome, Error>;   // 方針を呼び直す唯一の入口（§8）
     pub fn with_policy(self, p: Box<dyn ConflictPolicy>) -> Store;
 
     // 読み取り: §6
@@ -236,18 +238,18 @@ pub struct IdentityLink {
 
 ```rust
 impl Store {
-    pub fn version(&self) -> Result<VersionNo, Error>;
-    pub fn facts(&self, q: &FactQuery, at: Option<VersionNo>) -> Result<Vec<StoredFact>, Error>;
-    pub fn facts_by_source(&self, rec: &RecordId, loc: Option<&Location>, at: Option<VersionNo>)
+    pub async fn version(&self) -> Result<VersionNo, Error>;
+    pub async fn facts(&self, q: &FactQuery, at: Option<VersionNo>) -> Result<Vec<StoredFact>, Error>;
+    pub async fn facts_by_source(&self, rec: &RecordId, loc: Option<&Location>, at: Option<VersionNo>)
         -> Result<Vec<StoredFact>, Error>;          // 出典から事実へ（全文検索との接点、§9.3）
-    pub fn decisions(&self, at: Option<VersionNo>) -> Result<Vec<Decision>, Error>;
-    pub fn identity_view(&self, at: Option<VersionNo>) -> Result<IdentityView, Error>;
-    pub fn links(&self, filter: LinkFilter, at: Option<VersionNo>) -> Result<Vec<IdentityLink>, Error>;
-    pub fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, Error>;
-    pub fn conflicts(&self, status: ConflictStatus) -> Result<Vec<Conflict>, Error>;
-    pub fn record(&self, id: &RecordId) -> Result<Record, Error>;
-    pub fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, Error>;
-    pub fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG
+    pub async fn decisions(&self, at: Option<VersionNo>) -> Result<Vec<Decision>, Error>;
+    pub async fn identity_view(&self, at: Option<VersionNo>) -> Result<IdentityView, Error>;
+    pub async fn links(&self, filter: LinkFilter, at: Option<VersionNo>) -> Result<Vec<IdentityLink>, Error>;
+    pub async fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, Error>;
+    pub async fn conflicts(&self, status: ConflictStatus) -> Result<Vec<Conflict>, Error>;
+    pub async fn record(&self, id: &RecordId) -> Result<Record, Error>;
+    pub async fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, Error>;
+    pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG
 }
 ```
 
@@ -270,47 +272,47 @@ pub trait Backend: Send + Sync {
     /// 変更を 1 つの原子的な単位として適用する。成功すれば版が 1 つ進む。
     /// `expected` は、検査をしたときの最新の版。違えば何も書かず `Stale` を返す（楽観的な排他）。
     /// 同じ単位の中で、`cs` が持つ提案の遷移（Open→Confirmed）と、同一性の衝突が開いていないことの前提も確かめる（契約 8・9）。
-    fn apply(&self, cs: ChangeSet, expected: VersionNo) -> Result<AppliedChange, BackendError>;
+    async fn apply(&self, cs: ChangeSet, expected: VersionNo) -> Result<AppliedChange, BackendError>;
 
     // 記録
-    fn put_record(&self, rec: NewRecord) -> Result<RecordId, BackendError>;
-    fn record(&self, id: &RecordId) -> Result<Option<Record>, BackendError>;
+    async fn put_record(&self, rec: NewRecord) -> Result<RecordId, BackendError>;
+    async fn record(&self, id: &RecordId) -> Result<Option<Record>, BackendError>;
 
     // 提案層（提案は版を進めない）
-    fn put_proposal(&self, by: ActorId, cands: Vec<Candidate>) -> Result<ProposalId, BackendError>;
-    fn proposal(&self, id: ProposalId) -> Result<Option<Proposal>, BackendError>;
-    fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, BackendError>;
+    async fn put_proposal(&self, by: ActorId, cands: Vec<Candidate>) -> Result<ProposalId, BackendError>;
+    async fn proposal(&self, id: ProposalId) -> Result<Option<Proposal>, BackendError>;
+    async fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, BackendError>;
     /// Withdrawn / Rejected への遷移だけを受ける（Confirmed への遷移は `apply` の中だけ）。
     /// 提案が衝突に結び付いていれば、結び付けを外し、その `ProposalId` を衝突の `rejected_proposals` に追記する（同じ単位。契約 8）。
     /// 現在の状態が `Open` でなければ何も書かず `ProposalNotOpen` エラーを返す。
-    fn close_proposal(&self, id: ProposalId, to: ProposalState, d: ProposalDecision)
+    async fn close_proposal(&self, id: ProposalId, to: ProposalState, d: ProposalDecision)
         -> Result<(), BackendError>;
 
     // 確定層の読み取り（版つき）
-    fn version(&self) -> Result<VersionNo, BackendError>;
-    fn facts(&self, q: &FactQuery, at: Option<VersionNo>) -> Result<Vec<StoredFact>, BackendError>;
-    fn facts_by_source(&self, rec: &RecordId, loc: Option<&Location>, at: Option<VersionNo>)
+    async fn version(&self) -> Result<VersionNo, BackendError>;
+    async fn facts(&self, q: &FactQuery, at: Option<VersionNo>) -> Result<Vec<StoredFact>, BackendError>;
+    async fn facts_by_source(&self, rec: &RecordId, loc: Option<&Location>, at: Option<VersionNo>)
         -> Result<Vec<StoredFact>, BackendError>;
-    fn links(&self, f: LinkFilter, at: Option<VersionNo>) -> Result<Vec<IdentityLink>, BackendError>;
-    fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, BackendError>;
+    async fn links(&self, f: LinkFilter, at: Option<VersionNo>) -> Result<Vec<IdentityLink>, BackendError>;
+    async fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, BackendError>;
 
     // 衝突（キュー）
     /// 衝突に、解決のために出した提案を結び付ける。衝突が `Open` で未結び付け、提案が `Open` でなければ何も書かず
     /// `ConflictState` / `ProposalNotOpen` を返す（契約 8）。
-    fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> Result<(), BackendError>;
+    async fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> Result<(), BackendError>;
     /// 提案の作成と衝突への結び付けを 1 つの原子的な単位で行う（衝突に結び付ける提案は、この呼び出しだけで作る）。
     /// 衝突が `Open` で未結び付けでなければ、提案を作らず `ConflictState` を返す（契約 8）。
-    fn put_proposal_attached(&self, by: ActorId, cands: Vec<Candidate>, id: ConflictId)
+    async fn put_proposal_attached(&self, by: ActorId, cands: Vec<Candidate>, id: ConflictId)
         -> Result<ProposalId, BackendError>;
-    fn put_conflict(&self, c: NewConflict) -> Result<ConflictId, BackendError>;
-    fn conflicts(&self, st: ConflictStatus) -> Result<Vec<Conflict>, BackendError>;
+    async fn put_conflict(&self, c: NewConflict) -> Result<ConflictId, BackendError>;
+    async fn conflicts(&self, st: ConflictStatus) -> Result<Vec<Conflict>, BackendError>;
     /// 現在の状態が `expected`（`Open`）でない、または提案が結び付いている（`pending_proposal`）なら、
     /// 何も書かず `ConflictState` エラーを返す（契約 8）。
-    fn resolve_conflict(&self, id: ConflictId, r: ResolutionRecord, expected: ConflictStatus)
+    async fn resolve_conflict(&self, id: ConflictId, r: ResolutionRecord, expected: ConflictStatus)
         -> Result<(), BackendError>;
 
     /// 確定層を書き出す（出典を落とさない形式）。
-    fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, BackendError>;
+    async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, BackendError>;
 }
 ```
 
