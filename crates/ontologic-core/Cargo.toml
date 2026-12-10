@@ -9,6 +9,8 @@ publish.workspace = true
 oxigraph = { version = "0.5.14", features = ["rdf-12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+calamine = "0.40"
+pdf-extract = "0.12"
 
 [lints]
 workspace = true
