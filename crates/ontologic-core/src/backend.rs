@@ -327,6 +327,7 @@ pub trait Backend: Send + Sync {
         expected: VersionNo,
     ) -> impl Future<Output = Result<AppliedChange, BackendError>> + Send;
 
+    /// 原文を登録し、同じ内容の再登録でも出所との対応を保存する。
     fn put_record(
         &self,
         rec: NewRecord,
@@ -335,6 +336,16 @@ pub trait Backend: Send + Sync {
         &self,
         id: &RecordId,
     ) -> impl Future<Output = Result<Option<Record>, BackendError>> + Send;
+
+    /// 索引の再構築に使う記録 ID と全出所の対応。各組は一度だけ返す。
+    /// 対応していないバックエンドではエラーを返す。
+    fn record_origins(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(RecordId, String)>, BackendError>> + Send {
+        std::future::ready(Err(BackendError::Storage(
+            "このバックエンドは記録の出所の列挙に対応していません".into(),
+        )))
+    }
 
     fn put_proposal(
         &self,

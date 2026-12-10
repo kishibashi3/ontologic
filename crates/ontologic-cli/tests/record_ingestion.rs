@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -95,5 +95,66 @@ fn records_are_searchable_after_reopening_originals_and_index() -> Result<(), Re
         .build()?
         .block_on(store.record(&id))?;
     assert_eq!(record.body, original);
+    Ok(())
+}
+
+#[test]
+fn rebuild_recovers_all_paths_and_locations_from_the_store() -> Result<(), ReaderError> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "ontologic-record-rebuild-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&path)?;
+    let workspace = Workspace(path);
+    let input = workspace.0.join("input");
+    fs::create_dir_all(input.join("nested"))?;
+    let original = b"Title\noriginal needle\n";
+    fs::write(input.join("first.txt"), original)?;
+    fs::write(input.join("nested/alias.md"), original)?;
+    fs::write(
+        input.join("example.pdf"),
+        include_bytes!("fixtures/records/example.pdf"),
+    )?;
+    fs::write(
+        input.join("example.xlsx"),
+        include_bytes!("fixtures/records/example.xlsx"),
+    )?;
+    let first = workspace.run(&["ingest", "state", "input"], true)?;
+    let records = first["records"]
+        .as_array()
+        .ok_or("記録が配列ではありません")?;
+    let id_at = |path: &str| {
+        records
+            .iter()
+            .find(|record| {
+                record["origin"]
+                    .as_str()
+                    .is_some_and(|origin| Path::new(origin).ends_with(path))
+            })
+            .and_then(|record| record["id"].as_str())
+            .ok_or("指定したパスの記録 ID がありません")
+    };
+    let id = id_at("input/first.txt")?;
+    assert_eq!(id, id_at("input/nested/alias.md")?);
+
+    fs::write(input.join("first.txt"), b"new needle\n")?;
+    workspace.run(&["ingest", "state", "input"], true)?;
+    let list = workspace.run(&["list", "state"], true)?;
+    assert_eq!(list.as_array().map(Vec::len), Some(5));
+    let hits = workspace.run(&["search", "state", "needle"], true)?;
+    assert_eq!(hits.as_array().map(Vec::len), Some(5));
+    let source = workspace.run(&["source", "state", id, "L2"], true)?;
+    assert_eq!(source["text"], serde_json::json!(["original needle"]));
+
+    fs::remove_dir_all(input)?;
+    fs::remove_file(workspace.0.join("state/records.sqlite3"))?;
+    for _ in 0..2 {
+        let rebuilt = workspace.run(&["rebuild", "state"], true)?;
+        assert_eq!(rebuilt["records"], 5);
+        assert_eq!(workspace.run(&["list", "state"], true)?, list);
+        assert_eq!(workspace.run(&["search", "state", "needle"], true)?, hits);
+        assert_eq!(workspace.run(&["source", "state", id, "L2"], true)?, source);
+    }
     Ok(())
 }
