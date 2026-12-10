@@ -12,12 +12,13 @@ use std::task::{Context, Poll, Waker};
 
 use crate::backend::{
     Backend, BackendError, Change, ChangeKind, ChangeSet, ConflictKind, ConflictStatus,
-    ConflictTarget, FactQuery, LinkFilter, NewConflict, NewRecord, ProposalState,
+    ConflictTarget, FactQuery, LinkFilter, NewConflict, NewLink, NewRecord, ProposalState,
 };
 use crate::error::Error;
 use crate::model::{
-    Actor, ActorId, Approver, Basis, Candidate, Fact, IndividualId, Iri, Literal, Location,
-    ModelError, Namespace, ProposalId, RecordId, Source, Term, TypeChange, TypeId, VersionNo,
+    Actor, ActorId, Approver, Basis, Candidate, ConflictId, Fact, IndividualId, Iri, Literal,
+    Location, ModelError, Namespace, ProposalId, RecordId, Source, Term, TypeChange, TypeId,
+    VersionNo,
 };
 use crate::store::{ConflictPolicy, PolicyOutcome, Store};
 use crate::view::Resolution;
@@ -160,6 +161,8 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     conflict_follows_its_proposal(&make).await;
     proposal_transitions_are_exclusive(&new().await).await;
     apply_contracts(&new().await).await;
+    apply_closing_conflict_does_not_block(&make).await;
+    apply_rejects_unregistered_source(&make).await;
     concurrent_confirms_keep_one_active_row(&make).await;
     export_keeps_sources(&new().await).await;
 }
@@ -917,6 +920,131 @@ async fn apply_contracts<B: Backend>(c: &Ctx<B>) {
             .await
             .is_err()
     );
+}
+
+/// 取り消しの提案に結び付いた衝突は、その提案の確定を止めない（契約 9）。結び付いていない別の衝突は止める。
+async fn apply_closing_conflict_does_not_block<B: Backend + 'static>(
+    make: &(impl Fn() -> B + Sync),
+) {
+    let c = with_policy(make, PolicyKind::Propose).await;
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: c.ind("A", "x"),
+        b: c.ind("B", "x"),
+        basis: Basis::Statement("同じ".into()),
+    }])
+    .await;
+    let link = amust(c.store.links(active(), None)).await[0].id;
+    let revoke = || Candidate::RevokeIdentity {
+        link,
+        basis: Basis::Statement("違った".into()),
+    };
+    let nc = |kind: &str| NewConflict {
+        target: ConflictTarget::Link(link),
+        kind: ConflictKind::Other(kind.into()),
+        candidates: vec![revoke()],
+        basis: vec![Basis::Statement("検算で見つかった".into())],
+    };
+    async fn pending<B: Backend>(c: &Ctx<B>, id: ConflictId) -> ProposalId {
+        amust(c.store.conflicts(ConflictStatus::Open))
+            .await
+            .iter()
+            .find(|x| x.id == id)
+            .and_then(|x| x.pending_proposal)
+            .unwrap_or_else(|| panic!("提案が結び付いていない"))
+    }
+    let mine = amust(c.store.open_conflict(nc("この提案で閉じる"))).await;
+    let mine_p = pending(&c, mine).await;
+    let other = amust(c.store.open_conflict(nc("別の衝突"))).await;
+    let other_p = pending(&c, other).await;
+    // 別の衝突が開いている間は、自分の衝突を閉じる提案でも止まる（何も書かない）
+    ais_err(c.store.confirm(mine_p, &c.approver()), &Error::OpenConflict).await;
+    assert_eq!(amust(c.store.links(active(), None)).await.len(), 1);
+    // 別の衝突の提案を却下して結び付けを外し、手で閉じる
+    amust(
+        c.store
+            .reject(other_p, &c.approver(), Basis::Statement("採らない".into())),
+    )
+    .await;
+    amust(c.store.resolve_conflict(
+        other,
+        &c.approver(),
+        Resolution {
+            basis: Basis::Statement("確認した".into()),
+        },
+    ))
+    .await;
+    // 開いているのが自分の衝突だけなら、確定は通り、同じ単位で衝突が閉じる
+    amust(c.store.confirm(mine_p, &c.approver())).await;
+    assert!(amust(c.store.links(active(), None)).await.is_empty());
+    assert!(
+        amust(c.store.conflicts(ConflictStatus::Open))
+            .await
+            .is_empty()
+    );
+}
+
+/// 別のストアが発行した `Source`（このストアに登録の無い記録を指す）は、`apply` が拒む（規範の核 第 3 項）。
+/// 事実の出典と、接続・取り消しの根拠の `Basis::Source` の 2 経路を確かめる。
+async fn apply_rejects_unregistered_source<B: Backend + 'static>(make: &(impl Fn() -> B + Sync)) {
+    let c = Ctx::new(Store::with_backend(make())).await;
+    let other = Ctx::new(Store::with_backend(make())).await;
+    amust(other.store.register_record(NewRecord {
+        body: "別のストアだけの原文".as_bytes().to_vec(),
+        origin: "test/other".into(),
+        content_hash: "other".into(),
+    }))
+    .await;
+    let foreign = amust(other.store.source(&rid("other"), loc("p.1"))).await;
+    let a = c.ind("A", "x");
+    let b = c.ind("B", "x");
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::AddFact(c.fact(&a, "name", "田中", "p.1").await)],
+    ))
+    .await;
+    let base = || ChangeSet {
+        proposal: id,
+        proposed_by: aid("alice"),
+        decided_by: aid("bob"),
+        at: 0,
+        kinds: vec![ChangeKind::Facts],
+        add_facts: vec![],
+        retract_facts: vec![],
+        claims: vec![],
+        revokes: vec![],
+        resolve_conflicts: vec![],
+        guards: vec![],
+    };
+    let want = Some(BackendError::UnknownRecord(rid("other")));
+    // 事実の出典
+    let mut by_fact = base();
+    by_fact.add_facts.push(Fact::new(
+        a.iri(),
+        iri("urn:test:name"),
+        Term::Literal(Literal::Plain("田中".into())),
+        foreign.clone(),
+    ));
+    assert_eq!(
+        c.store.backend().apply(by_fact, VersionNo(0)).await.err(),
+        want
+    );
+    // 接続の根拠
+    let mut by_claim = base();
+    by_claim.kinds = vec![ChangeKind::IdentityClaim];
+    by_claim.claims.push(NewLink {
+        a,
+        b,
+        basis: Basis::Source(foreign),
+    });
+    assert_eq!(
+        c.store.backend().apply(by_claim, VersionNo(0)).await.err(),
+        want
+    );
+    // どちらも何も書かず、提案は Open のまま
+    assert_eq!(c.all_facts(None).await, 0);
+    assert!(amust(c.store.links(all_links(), None)).await.is_empty());
+    assert_eq!(amust(c.store.version()).await, VersionNo(0));
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
 }
 
 /// 同じ事実を同時に確定しようとしても、有効な行は 1 つだけ（契約 7・8）。
