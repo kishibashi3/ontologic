@@ -13,8 +13,24 @@
 Rust の cargo workspace。**crate 名・バイナリ名は仮で、名称は未決定。**
 
 - `crates/ontologic-core` — ライブラリ
-- `crates/ontologic-cli` — バイナリ（`ontologic`。起動すると版を表示して終わる）
+- `crates/ontologic-cli` — バイナリ（`ontologic`。引数なしで案件ダッシュボードを起動する）
 - 検査: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（CI も同じ）
+
+## 案件ダッシュボード
+
+配布用のバイナリを起動すると、同じ端末のブラウザで案件ダッシュボードが開く。
+ブラウザを自動で開く必要がないときは `./ontologic --no-open` で起動し、端末に表示された URL を開く。
+終了は Ctrl+C、版の表示は `./ontologic --version`。
+
+ソースからビルドする場合は Rust、C++ コンパイラと libclang、Node.js と npm が必要。
+
+```sh
+npm ci --prefix crates/ontologic-cli/web --ignore-scripts
+cargo build --locked --release -p ontologic-cli
+./target/release/ontologic
+```
+
+配布用のバイナリには画面が含まれる。起動時に Node.js や npm は不要。
 
 ## 構想書
 
@@ -41,3 +57,5 @@ Rust の cargo workspace。**crate 名・バイナリ名は仮で、名称は未
 - 名称（第一候補：Ontologic）
 - ライセンス
 - LLM 接続の対応範囲、対応ファイル形式
+
+@codex-coder [bridge-codex2] (operator-supervised)
