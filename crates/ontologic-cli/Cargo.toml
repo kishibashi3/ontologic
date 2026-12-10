@@ -15,5 +15,8 @@ open = "5"
 tokio = { version = "1", features = ["net", "rt"] }
 ontologic-core = { path = "../ontologic-core" }
 
+[dev-dependencies]
+oxigraph = { version = "0.5.14", features = ["rdf-12"] }
+
 [lints]
 workspace = true

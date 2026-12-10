@@ -2,7 +2,10 @@
 
 mod web;
 
+use std::io::{self, Write};
 use std::process::ExitCode;
+
+const STANDARD_VOCABULARY: &[u8] = include_bytes!("../../../vocab/ontologic-pm.ttl");
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -18,6 +21,15 @@ fn main() -> ExitCode {
     if args == ["--version"] {
         println!("ontologic {}", ontologic_core::version());
         return ExitCode::SUCCESS;
+    }
+    if args == ["--print-standard-vocabulary"] {
+        return match io::stdout().lock().write_all(STANDARD_VOCABULARY) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ontologic: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let result = std::env::current_dir()
         .map_err(Into::into)

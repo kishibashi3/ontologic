@@ -63,6 +63,8 @@
 | [0018](0018-pm-vocabulary-properties.md) | 標準語彙の関係 | 採用 |
 | [0019](0019-pm-vocabulary-rdfs.md) | 標準語彙の RDFS 表現 | 採用 |
 
+| [0021](0021-embedded-pm-vocabulary.md) | バイナリに同梱した標準語彙の出力と利用者の対応づけ | 採用 |
+
 ---
 
 読み手: この repo の設計の経緯を辿る人と、判断を記録する人（エンジニア）。
