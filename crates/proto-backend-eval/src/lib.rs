@@ -1,6 +1,8 @@
 //! バックエンド評価（#2 の `docs/backend-eval.md` §2・§5）の試作。Oxigraph のメモリ内ストア上に、
 //! 「提案→接続→確定→断面」の 1 本を書く。コアライブラリの API ではない。
 
+pub mod sqlite;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
