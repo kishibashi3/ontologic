@@ -20,6 +20,9 @@ fn o_text(o: &Obj) -> String {
     }
 }
 
+/// 確定の検査に使う、提案グラフの行（層・提案者・記録・位置）
+type GraphRow = (String, Option<String>, Option<String>, Option<String>);
+
 pub struct SqliteProto {
     c: Connection,
 }
@@ -34,11 +37,15 @@ impl SqliteProto {
              CREATE INDEX gspo ON quad(g,s,p,o);
              CREATE TABLE record(r TEXT PRIMARY KEY);
              CREATE TABLE graph(g TEXT PRIMARY KEY, layer TEXT NOT NULL, record TEXT, location TEXT,
-                                proposed_by TEXT, approved_by TEXT, introduced INTEGER, retracted INTEGER);
-             CREATE TABLE change(version INTEGER PRIMARY KEY, approver TEXT NOT NULL, proposer TEXT, retracts TEXT);
+                                proposed_by TEXT, approved_by TEXT, confirmed_from TEXT,
+                                introduced INTEGER, retracted INTEGER);
+             CREATE TABLE change(version INTEGER PRIMARY KEY, approver TEXT NOT NULL, at INTEGER NOT NULL,
+                                 retracts TEXT, confirms INTEGER);
+             CREATE TABLE change_proposer(version INTEGER NOT NULL, proposer TEXT NOT NULL);
+             CREATE TABLE change_move(version INTEGER NOT NULL, from_g TEXT NOT NULL, to_g TEXT NOT NULL);
              CREATE TABLE link(l INTEGER PRIMARY KEY, a TEXT NOT NULL, b TEXT NOT NULL, basis TEXT NOT NULL,
                                status TEXT NOT NULL, proposed_by TEXT NOT NULL, decided_by TEXT,
-                               revoked_by TEXT, revoke_basis TEXT);
+                               revoked_by TEXT, revoke_basis TEXT, introduced INTEGER, retracted INTEGER);
              CREATE TABLE conflict(c INTEGER PRIMARY KEY, target INTEGER NOT NULL, kind TEXT, basis TEXT,
                                    status TEXT NOT NULL, resolved_by TEXT, resolution_basis TEXT);",
         )
@@ -72,8 +79,12 @@ impl SqliteProto {
         if known.is_none() {
             return Err(Error::NoSource);
         }
-        let g = format!("proposal/{}@{}", src.record, src.location);
         let tx = self.c.unchecked_transaction().map_err(st)?;
+        // 提案ごとに一意の名前（連番）。名前は解析しない（記録や位置に `@` や `/` が入っても、素性は列で持つ）
+        let n: i64 = tx
+            .query_row("SELECT COUNT(*) FROM graph", [], |r| r.get(0))
+            .map_err(st)?;
+        let g = format!("proposal/{}@{}/{}", src.record, src.location, n + 1);
         tx.execute(
             "INSERT INTO graph(g, layer, record, location, proposed_by) VALUES (?, 'Proposal', ?, ?, ?)",
             params![g, src.record, src.location, by],
@@ -99,48 +110,113 @@ impl SqliteProto {
         Ok(v.map_or(0, |v| v.unsigned_abs()))
     }
 
+    /// Change を 1 つ作る（版が 1 つ進む）。承認者・時刻（Unix 秒）・提案者（複数）を残す。
+    fn new_change(
+        tx: &rusqlite::Transaction<'_>,
+        v: i64,
+        approver: &str,
+        proposers: &[String],
+    ) -> Result<(), Error> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+        tx.execute(
+            "INSERT INTO change(version, approver, at) VALUES (?, ?, ?)",
+            params![v, approver, at],
+        )
+        .map_err(st)?;
+        for pr in proposers {
+            tx.execute("INSERT INTO change_proposer VALUES (?, ?)", params![v, pr])
+                .map_err(st)?;
+        }
+        Ok(())
+    }
+
     /// 提案層のグラフを確定層へ移す。承認者は、どのグラフの提案者とも違う主体でなければならない。
-    /// 検査はすべて移す前に行い、拒むときは何も動かさない。返り値は新しい版。
+    /// 検査はすべて移す前に行い、拒むときは何も動かさない。確定のたびに新しいグラフを作る
+    /// （`confirmed/{記録}@{位置}/{版}`、既存のグラフには足さない）。返り値は新しい版。
     pub fn confirm(&self, graphs: &[String], approver: &str) -> Result<u64, Error> {
+        let mut gs: Vec<&String> = Vec::new();
         for g in graphs {
-            let row: Option<(String, Option<String>)> = self
+            if !gs.contains(&g) {
+                gs.push(g);
+            }
+        }
+        if gs.is_empty() {
+            return Err(Error::Empty);
+        }
+        let mut rows = Vec::new();
+        for g in &gs {
+            let row: Option<GraphRow> = self
                 .c
                 .query_row(
-                    "SELECT layer, proposed_by FROM graph WHERE g = ?",
+                    "SELECT layer, proposed_by, record, location FROM graph WHERE g = ?",
                     [g],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
                 .map_err(st)?;
             match row {
-                Some((layer, by)) if layer == "Proposal" => {
-                    if by.as_deref() == Some(approver) {
+                Some((layer, Some(by), rec, loc)) if layer == "Proposal" => {
+                    if by == approver {
                         return Err(Error::SelfApproval);
                     }
+                    rows.push((g, by, rec.unwrap_or_default(), loc.unwrap_or_default()));
                 }
                 _ => return Err(Error::NotFound),
             }
         }
         let v = i64::try_from(self.version()? + 1).map_err(st)?;
         let tx = self.c.unchecked_transaction().map_err(st)?;
-        tx.execute(
-            "INSERT INTO change(version, approver) VALUES (?, ?)",
-            params![v, approver],
-        )
-        .map_err(st)?;
-        for g in graphs {
-            let g2 = g.replacen("proposal/", "confirmed/", 1);
-            // 事実を移す。グラフの素性（記録・位置・提案者）は同じ行に残り、提案層の行は確定層の行になる
+        let mut proposers: Vec<String> = rows.iter().map(|r| r.1.clone()).collect();
+        proposers.sort();
+        proposers.dedup();
+        Self::new_change(&tx, v, approver, &proposers)?;
+        for (g, by, rec, loc) in rows {
+            let mut g2 = format!("confirmed/{rec}@{loc}/{v}");
+            let mut n = 1;
+            while tx
+                .query_row("SELECT 1 FROM graph WHERE g = ?", [&g2], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()
+                .map_err(st)?
+                .is_some()
+            {
+                g2 = format!("confirmed/{rec}@{loc}/{v}-{n}");
+                n += 1;
+            }
+            // 確定先の行を新しく作る。事実を移し、提案グラフの行は残して層だけ「移した」にする
+            tx.execute(
+                "INSERT INTO graph(g, layer, record, location, proposed_by, approved_by, confirmed_from, introduced)
+                 VALUES (?, 'Confirmed', ?, ?, ?, ?, ?, ?)",
+                params![g2, rec, loc, by, approver, g, v],
+            )
+            .map_err(st)?;
             tx.execute("UPDATE quad SET g = ? WHERE g = ?", params![g2, g])
                 .map_err(st)?;
+            tx.execute("UPDATE graph SET layer = 'Moved' WHERE g = ?", [g])
+                .map_err(st)?;
             tx.execute(
-                "UPDATE graph SET g = ?, layer = 'Confirmed', approved_by = ?, introduced = ? WHERE g = ?",
-                params![g2, approver, v, g],
+                "INSERT INTO change_move VALUES (?, ?, ?)",
+                params![v, g, g2],
             )
             .map_err(st)?;
         }
         tx.commit().map_err(st)?;
         Ok(v.unsigned_abs())
+    }
+
+    /// 提案から確定した先のグラフ（`confirm` が作った、版つきの名前）。
+    pub fn confirmed_graphs(&self, proposal: &str) -> Result<Vec<String>, Error> {
+        let mut q = self
+            .c
+            .prepare("SELECT g FROM graph WHERE confirmed_from = ? ORDER BY g")
+            .map_err(st)?;
+        q.query_map([proposal], |r| r.get(0))
+            .map_err(st)?
+            .collect::<Result<_, _>>()
+            .map_err(st)
     }
 
     /// 確定層のグラフを取り下げる（消さず、外れた版を記録する）。版が 1 つ進む。
@@ -162,9 +238,10 @@ impl SqliteProto {
         }
         let v = i64::try_from(self.version()? + 1).map_err(st)?;
         let tx = self.c.unchecked_transaction().map_err(st)?;
+        Self::new_change(&tx, v, approver, &[proposer.to_owned()])?;
         tx.execute(
-            "INSERT INTO change(version, approver, proposer, retracts) VALUES (?,?,?,?)",
-            params![v, approver, proposer, graph],
+            "UPDATE change SET retracts = ? WHERE version = ?",
+            params![graph, v],
         )
         .map_err(st)?;
         tx.execute(
@@ -181,6 +258,9 @@ impl SqliteProto {
     pub fn link_propose(&self, a: &str, b: &str, basis: &str, by: &str) -> Result<i64, Error> {
         if basis.is_empty() {
             return Err(Error::NoSource);
+        }
+        if a == b {
+            return Err(Error::SelfLink);
         }
         self.c
             .execute(
@@ -203,13 +283,14 @@ impl SqliteProto {
             .ok_or(Error::NotFound)
     }
 
-    pub fn link_confirm(&self, l: i64, approver: &str) -> Result<(), Error> {
+    /// 接続を確定する。`Proposed` の接続だけが対象。確定は Change を通り、版が 1 つ進む。返り値は新しい版。
+    pub fn link_confirm(&self, l: i64, approver: &str) -> Result<u64, Error> {
         let (status, by) = self.link_row(l)?;
+        if status != "Proposed" {
+            return Err(Error::NotFound);
+        }
         if by == approver {
             return Err(Error::SelfApproval);
-        }
-        if status == "Revoked" {
-            return Err(Error::NotFound);
         }
         let open: i64 = self
             .c
@@ -222,31 +303,63 @@ impl SqliteProto {
         if open > 0 {
             return Err(Error::OpenConflict);
         }
-        self.c
-            .execute(
-                "UPDATE link SET status = 'Confirmed', decided_by = ? WHERE l = ?",
-                params![approver, l],
-            )
-            .map_err(st)?;
-        Ok(())
+        let v = i64::try_from(self.version()? + 1).map_err(st)?;
+        let tx = self.c.unchecked_transaction().map_err(st)?;
+        Self::new_change(&tx, v, approver, &[by])?;
+        tx.execute(
+            "UPDATE change SET confirms = ? WHERE version = ?",
+            params![l, v],
+        )
+        .map_err(st)?;
+        tx.execute(
+            "UPDATE link SET status = 'Confirmed', decided_by = ?, introduced = ? WHERE l = ?",
+            params![approver, v, l],
+        )
+        .map_err(st)?;
+        tx.commit().map_err(st)?;
+        Ok(v.unsigned_abs())
     }
 
-    /// 取り消す。消さず、状態と根拠・主体を残す。
-    pub fn link_revoke(&self, l: i64, by: &str, basis: &str) -> Result<(), Error> {
+    /// 取り消す。消さず、状態と根拠・主体を残す。`Proposed` か `Confirmed` の接続だけが対象
+    /// （取り消しは 1 回だけ。2 回目は `NotFound` で、最初の記録は残る）。確定していた接続の取り消しは
+    /// Change を通り、版が 1 つ進んで `retracted` に残る。`by` が承認者になる。返り値は取り消し後の版。
+    pub fn link_revoke(&self, l: i64, by: &str, basis: &str) -> Result<u64, Error> {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
-        self.link_row(l)?;
-        self.c
-            .execute(
-                "UPDATE link SET status = 'Revoked', revoked_by = ?, revoke_basis = ? WHERE l = ?",
-                params![by, basis, l],
+        let (status, _) = self.link_row(l)?;
+        if status != "Proposed" && status != "Confirmed" {
+            return Err(Error::NotFound);
+        }
+        let tx = self.c.unchecked_transaction().map_err(st)?;
+        let mut v = self.version()?;
+        if status == "Confirmed" {
+            let nv = i64::try_from(v + 1).map_err(st)?;
+            Self::new_change(&tx, nv, by, &[])?;
+            tx.execute(
+                "UPDATE change SET retracts = ? WHERE version = ?",
+                params![format!("link/{l}"), nv],
             )
             .map_err(st)?;
-        Ok(())
+            tx.execute("UPDATE link SET retracted = ? WHERE l = ?", params![nv, l])
+                .map_err(st)?;
+            v = nv.unsigned_abs();
+        }
+        tx.execute(
+            "UPDATE link SET status = 'Revoked', revoked_by = ?, revoke_basis = ? WHERE l = ?",
+            params![by, basis, l],
+        )
+        .map_err(st)?;
+        tx.commit().map_err(st)?;
+        Ok(v)
     }
 
+    /// 衝突を開く。対象は存在する接続。根拠が空なら入らない。
     pub fn conflict_open(&self, target: i64, kind: &str, basis: &str) -> Result<i64, Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
+        self.link_row(target)?;
         self.c
             .execute(
                 "INSERT INTO conflict(target, kind, basis, status) VALUES (?,?,?,'Open')",
@@ -256,27 +369,45 @@ impl SqliteProto {
         Ok(self.c.last_insert_rowid())
     }
 
+    /// 衝突を解決する。`Open` の衝突だけが対象（存在しない・解決済みは `NotFound`）。
     pub fn conflict_resolve(&self, c: i64, by: &str, basis: &str) -> Result<(), Error> {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
-        self.c
+        let n = self
+            .c
             .execute(
-                "UPDATE conflict SET status = 'Resolved', resolved_by = ?, resolution_basis = ? WHERE c = ?",
+                "UPDATE conflict SET status = 'Resolved', resolved_by = ?, resolution_basis = ?
+                 WHERE c = ? AND status = 'Open'",
                 params![by, basis, c],
             )
             .map_err(st)?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
         Ok(())
     }
 
-    /// 確定していて取り消されていない接続から、個体の代表（辞書順で最小）を引く表を作る。
+    /// 現在の版で効いている接続から、個体の代表（辞書順で最小）を引く表を作る。
     pub fn identity_map(&self) -> Result<HashMap<String, String>, Error> {
+        self.identity_map_at(None)
+    }
+
+    /// 版 `version`（`None` は現在）の時点で効いている接続（`introduced ≤ N < retracted`）だけから作る。
+    pub fn identity_map_at(&self, version: Option<u64>) -> Result<HashMap<String, String>, Error> {
+        let n = match version {
+            Some(v) => i64::try_from(v).map_err(st)?,
+            None => i64::try_from(self.version()?).map_err(st)?,
+        };
         let mut q = self
             .c
-            .prepare("SELECT a, b FROM link WHERE status = 'Confirmed'")
+            .prepare(
+                "SELECT a, b FROM link WHERE introduced IS NOT NULL AND introduced <= ?1
+                 AND (retracted IS NULL OR retracted > ?1)",
+            )
             .map_err(st)?;
         let pairs: Vec<(String, String)> = q
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([n], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(st)?
             .collect::<Result<_, _>>()
             .map_err(st)?;

@@ -220,7 +220,7 @@ fn approval_moves_facts_and_advances_version() {
     assert_eq!(count(&p, "Confirmed"), 10);
     assert_eq!(count(&p, "Proposal"), 0);
     assert_eq!(p.confirm(&gs, &ex("bob")), Err(Error::NotFound));
-    let g2 = gs[0].replacen("proposal/", "confirmed/", 1);
+    let g2 = p.confirmed_graphs(&gs[0]).unwrap().remove(0);
     assert_eq!(
         p.retract(&g2, &ex("bob"), &ex("bob")),
         Err(Error::SelfApproval)
@@ -244,4 +244,124 @@ fn identity_conflict_is_not_auto_merged() {
     p.conflict_resolve(c, &ex("bob"), "社員番号が一致").unwrap();
     p.link_confirm(l, &ex("carol")).unwrap();
     assert_eq!(p.identity_map().unwrap().len(), 2);
+}
+
+// ---- #39 レビューの修正の回帰試験 ----
+
+fn one(p: &SqliteProto, who: &str, title: &str) -> String {
+    p.propose(
+        &Source {
+            record: &ex("minutes-a"),
+            location: "p.1",
+        },
+        who,
+        &[Fact {
+            s: &ex("i"),
+            p: &ont("title"),
+            o: Obj::Lit(title),
+        }],
+    )
+    .unwrap()
+}
+
+/// 確定 v1 → 取り下げ v2 → 同じ記録・位置へ再提案して確定 v3。UNIQUE 違反にならず、版の窓も混ざらない。
+#[test]
+fn reconfirm_same_record_and_location() {
+    let p = SqliteProto::try_new().unwrap();
+    p.add_record(&ex("minutes-a")).unwrap();
+    let g1 = one(&p, &ex("llm-a"), "一つ目");
+    assert_eq!(p.confirm(std::slice::from_ref(&g1), &ex("bob")).unwrap(), 1);
+    let c1 = p.confirmed_graphs(&g1).unwrap().remove(0);
+    assert_eq!(p.retract(&c1, &ex("alice"), &ex("bob")).unwrap(), 2);
+    let g2 = one(&p, &ex("llm-a"), "二つ目");
+    assert_ne!(g1, g2);
+    assert_eq!(p.confirm(std::slice::from_ref(&g2), &ex("bob")).unwrap(), 3);
+    let c2 = p.confirmed_graphs(&g2).unwrap().remove(0);
+    assert_ne!(c1, c2);
+    let win = |g: &str| -> (i64, Option<i64>) {
+        p.connection()
+            .query_row(
+                "SELECT introduced, retracted FROM graph WHERE g = ?",
+                [g],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(win(&c1), (1, Some(2)));
+    assert_eq!(win(&c2), (3, None));
+}
+
+/// 接続の確定・取り消しも Change を通り、版が進み、過去の版の名寄せは変わらない。
+#[test]
+fn link_changes_advance_version_and_keep_past() {
+    let p = SqliteProto::try_new().unwrap();
+    let gs = seed(&p);
+    p.confirm(&gs, &ex("bob")).unwrap(); // 版 1
+    let l = p
+        .link_propose(&ex("tanakaA"), &ex("tanakaB"), "社員番号", &ex("alice"))
+        .unwrap();
+    assert_eq!(p.link_confirm(l, &ex("bob")).unwrap(), 2);
+    assert_eq!(p.version().unwrap(), 2);
+    assert_eq!(p.link_revoke(l, &ex("bob"), "誤記").unwrap(), 3);
+    assert!(p.identity_map_at(Some(1)).unwrap().is_empty());
+    assert_eq!(p.identity_map_at(Some(2)).unwrap().len(), 2);
+    assert!(p.identity_map_at(Some(3)).unwrap().is_empty());
+    assert!(p.identity_map().unwrap().is_empty());
+}
+
+#[test]
+fn rejects_missing_targets_and_bad_states() {
+    let p = SqliteProto::try_new().unwrap();
+    assert_eq!(p.confirm(&[], &ex("bob")), Err(Error::Empty));
+    assert_eq!(p.version().unwrap(), 0);
+    assert_eq!(
+        p.link_propose(&ex("a"), &ex("a"), "x", &ex("alice")),
+        Err(Error::SelfLink)
+    );
+    assert_eq!(p.conflict_open(99, "同一性", "x"), Err(Error::NotFound));
+    assert_eq!(
+        p.conflict_resolve(99, &ex("bob"), "x"),
+        Err(Error::NotFound)
+    );
+    let l = p
+        .link_propose(&ex("a"), &ex("b"), "x", &ex("alice"))
+        .unwrap();
+    let c = p.conflict_open(l, "同一性", "y").unwrap();
+    p.conflict_resolve(c, &ex("bob"), "最初").unwrap();
+    assert_eq!(
+        p.conflict_resolve(c, &ex("carol"), "二度目"),
+        Err(Error::NotFound)
+    );
+    // 取り消しを 2 回しても、最初の記録は残る
+    p.link_revoke(l, &ex("bob"), "最初の根拠").unwrap();
+    assert_eq!(
+        p.link_revoke(l, &ex("carol"), "二度目"),
+        Err(Error::NotFound)
+    );
+    let basis: String = p
+        .connection()
+        .query_row("SELECT revoke_basis FROM link WHERE l = ?", [l], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(basis, "最初の根拠");
+    // 取り消した接続は確定できない
+    assert_eq!(p.link_confirm(l, &ex("bob")), Err(Error::NotFound));
+}
+
+#[test]
+fn change_records_proposer_and_time() {
+    let p = SqliteProto::try_new().unwrap();
+    let gs = seed(&p);
+    p.confirm(&gs, &ex("bob")).unwrap();
+    let (pr, at): (String, i64) = p
+        .connection()
+        .query_row(
+            "SELECT p.proposer, c.at FROM change c JOIN change_proposer p USING(version) WHERE c.version = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(pr, ex("llm-a"));
+    assert!(at > 0);
 }
