@@ -1,0 +1,12 @@
+[package]
+name = "proto-backend-eval"
+description = "バックエンド評価（#2・#3）の試作。本体の API ではない。評価が済んだら消す"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oxigraph = { version = "0.5.14", default-features = false }
