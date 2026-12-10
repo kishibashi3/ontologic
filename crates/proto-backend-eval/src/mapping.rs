@@ -70,7 +70,7 @@ fn change_quads(out: &mut Vec<Quad>) -> Result<(), Error> {
 /// 事実 `4*i + k`（k: 0 型・1 名前・2 メモ・3 関係／担当）
 fn fact(i: usize, k: usize, n: usize) -> Result<(NamedNode, NamedNode, Term), Error> {
     let s = ex(i)?;
-    let is_issue = i % 100 == 0;
+    let is_issue = i.is_multiple_of(100);
     Ok(match k {
         0 => (
             s,
@@ -555,11 +555,12 @@ pub fn cap_retract(
 // 書き出しと読み戻し
 // ---------------------------------------------------------------------------
 
+/// 書き出しの読み戻しの件数 `(元, N-Quads で戻した, JSON-LD で戻した)`。
+pub type RoundTrip = (usize, Result<usize, String>, Result<usize, String>);
+
 /// 全クアッド（確定層のグラフと `g:meta`）を書き出して別のストアに読み戻し、`(元, N-Quads で戻した, JSON-LD で戻した)` の件数を返す。
 /// 失敗した書式は `Err` の文字列を返す。
-pub fn roundtrip_counts(
-    p: &Proto,
-) -> Result<(usize, Result<usize, String>, Result<usize, String>), Error> {
+pub fn roundtrip_counts(p: &Proto) -> Result<RoundTrip, Error> {
     let n = p.store.len().map_err(st)?;
     let nq = (|| -> Result<usize, String> {
         let mut out = Vec::new();
