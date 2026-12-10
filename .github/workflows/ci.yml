@@ -44,3 +44,32 @@ jobs:
       - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
       - run: cargo build --locked --release -p ontologic-cli
       - run: bash scripts/check-release-dashboard.sh
+
+  build-artifacts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Package release binaries
+        shell: bash
+        run: |
+          cargo build --locked --release -p ontologic-cli
+          mkdir -p binaries/backend-eval
+          cp target/release/ontologic binaries/
+
+          cargo test --locked --release -p proto-backend-eval --no-run --message-format=json > test-build.json
+          jq -er '
+            select(.reason == "compiler-artifact" and .profile.test and .executable != null)
+            | .executable
+          ' test-build.json > test-executables.txt
+          while IFS= read -r executable; do
+            cp -- "$executable" binaries/backend-eval/
+          done < test-executables.txt
+
+          tar -czf ontologic-linux-x86_64.tar.gz -C binaries .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ontologic-linux-x86_64
+          path: ontologic-linux-x86_64.tar.gz
+          if-no-files-found: error
