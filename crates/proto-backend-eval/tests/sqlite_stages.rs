@@ -365,3 +365,31 @@ fn change_records_proposer_and_time() {
     assert_eq!(pr, ex("llm-a"));
     assert!(at > 0);
 }
+
+/// #42: 個体を対象にした「同一性」の衝突は接続の確定を止め、属性の衝突は止めない
+#[test]
+fn individual_conflicts_block_link_confirm_only_when_identity() {
+    use proto_backend_eval::IDENTITY_KIND;
+    let p = SqliteProto::try_new().unwrap();
+    let l = p
+        .link_propose(&ex("tanakaA"), &ex("tanakaB"), "同名", &ex("alice"))
+        .unwrap();
+    p.conflict_open_on_individual(&ex("tanakaA"), "属性", "所属が違う")
+        .unwrap();
+    p.conflict_open_on_individual(&ex("other"), IDENTITY_KIND, "別件")
+        .unwrap();
+    let c = p
+        .conflict_open_on_individual(&ex("tanakaB"), IDENTITY_KIND, "同一人物か疑わしい")
+        .unwrap();
+    assert_eq!(p.link_confirm(l, &ex("bob")), Err(Error::OpenConflict));
+    assert_eq!(p.version().unwrap(), 0);
+    p.conflict_resolve(c, &ex("bob"), "社員番号が一致").unwrap();
+    p.link_confirm(l, &ex("bob")).unwrap();
+
+    let l2 = p
+        .link_propose(&ex("x"), &ex("y"), "根拠", &ex("alice"))
+        .unwrap();
+    p.conflict_open(l2, "属性", "接続自身への衝突は種別を問わない")
+        .unwrap();
+    assert_eq!(p.link_confirm(l2, &ex("bob")), Err(Error::OpenConflict));
+}

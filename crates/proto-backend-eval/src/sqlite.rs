@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Error, Fact, Obj, Source};
+use crate::{Error, Fact, IDENTITY_KIND, Obj, Source};
 
 fn st<E: std::fmt::Display>(e: E) -> Error {
     Error::Store(e.to_string())
@@ -46,7 +46,7 @@ impl SqliteProto {
              CREATE TABLE link(l INTEGER PRIMARY KEY, a TEXT NOT NULL, b TEXT NOT NULL, basis TEXT NOT NULL,
                                status TEXT NOT NULL, proposed_by TEXT NOT NULL, decided_by TEXT,
                                revoked_by TEXT, revoke_basis TEXT, introduced INTEGER, retracted INTEGER);
-             CREATE TABLE conflict(c INTEGER PRIMARY KEY, target INTEGER NOT NULL, kind TEXT, basis TEXT,
+             CREATE TABLE conflict(c INTEGER PRIMARY KEY, target INTEGER, target_ind TEXT, kind TEXT, basis TEXT,
                                    status TEXT NOT NULL, resolved_by TEXT, resolution_basis TEXT);",
         )
         .map_err(st)?;
@@ -284,6 +284,8 @@ impl SqliteProto {
     }
 
     /// 接続を確定する。`Proposed` の接続だけが対象。確定は Change を通り、版が 1 つ進む。返り値は新しい版。
+    /// 止めるのは、(1) その接続自身を対象にした衝突（種別を問わない）と、(2) 接続がつなぐ個体を対象にした
+    /// 衝突のうち「同一性」の種別のもの（設計書 §2.6）。個体の属性の衝突では止まらない。
     pub fn link_confirm(&self, l: i64, approver: &str) -> Result<u64, Error> {
         let (status, by) = self.link_row(l)?;
         if status != "Proposed" {
@@ -295,8 +297,9 @@ impl SqliteProto {
         let open: i64 = self
             .c
             .query_row(
-                "SELECT COUNT(*) FROM conflict WHERE target = ? AND status = 'Open'",
-                [l],
+                "SELECT COUNT(*) FROM conflict WHERE status = 'Open' AND (target = ?1 OR (kind = ?2 AND
+                   target_ind IN (SELECT a FROM link WHERE l = ?1 UNION SELECT b FROM link WHERE l = ?1)))",
+                params![l, IDENTITY_KIND],
                 |r| r.get(0),
             )
             .map_err(st)?;
@@ -364,6 +367,26 @@ impl SqliteProto {
             .execute(
                 "INSERT INTO conflict(target, kind, basis, status) VALUES (?,?,?,'Open')",
                 params![target, kind, basis],
+            )
+            .map_err(st)?;
+        Ok(self.c.last_insert_rowid())
+    }
+
+    /// 個体を対象にした衝突を開く。種別が「同一性」なら、その個体を端にする接続の確定を止める。
+    /// それ以外の種別（属性の食い違いなど）は接続の確定を止めない。根拠が空なら入らない。
+    pub fn conflict_open_on_individual(
+        &self,
+        individual: &str,
+        kind: &str,
+        basis: &str,
+    ) -> Result<i64, Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
+        self.c
+            .execute(
+                "INSERT INTO conflict(target_ind, kind, basis, status) VALUES (?,?,?,'Open')",
+                params![individual, kind, basis],
             )
             .map_err(st)?;
         Ok(self.c.last_insert_rowid())

@@ -15,6 +15,9 @@ use oxigraph::store::Store;
 
 pub const ONT: &str = "https://ontologic.example/ont#";
 pub const G: &str = "https://ontologic.example/g/";
+/// 同一性の衝突の種別（`ont:kind`）。接続の確定を止める個体の衝突は、この種別だけ（設計書 §2.6）。
+/// 属性の食い違いは、時点と出典が付けば履歴であり、衝突にしない。
+pub const IDENTITY_KIND: &str = "同一性";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -771,7 +774,8 @@ impl Proto {
     }
 
     /// 接続を確定する。接続で、`Proposed` のものだけが対象（それ以外は `NotFound`）。
-    /// 提案者と同じ主体は承認できない。未解決の衝突が対象にあれば確定しない。
+    /// 提案者と同じ主体は承認できない。その接続自身を対象にした未解決の衝突、または接続がつなぐ個体を
+    /// 対象にした未解決の「同一性」の衝突があれば確定しない（個体の属性の衝突では止まらない）。
     /// 確定は設計書 §2.4 の Change を通り、版が 1 つ進む。返り値は新しい版。
     pub fn link_confirm(&self, link: &NamedNode, approver: &str) -> Result<u64, Error> {
         let appr = iri(approver)?;
@@ -781,8 +785,19 @@ impl Proto {
         if self.proposed_by_any(link, &appr)? {
             return Err(Error::SelfApproval);
         }
-        if self.has_open_conflict(link)? {
+        // 止めるのは、(1) その接続自身を対象にした衝突（種別を問わない）と、
+        // (2) 接続がつなぐ個体を対象にした衝突のうち、同一性の種別のもの（設計書 §2.6）。
+        if self.has_open_conflict(link, None)? {
             return Err(Error::OpenConflict);
+        }
+        for end in ["a", "b"] {
+            for t in self.get_meta_all(link, end)? {
+                if let Term::NamedNode(n) = t
+                    && self.has_open_conflict(&n, Some(IDENTITY_KIND))?
+                {
+                    return Err(Error::OpenConflict);
+                }
+            }
         }
         let (change, v) = self.new_change(approver)?;
         for pr in self.get_meta_all(link, "proposedBy")? {
@@ -868,9 +883,18 @@ impl Proto {
         self.put_meta(c, "resolutionBasis", Literal::new_simple_literal(basis))
     }
 
-    fn has_open_conflict(&self, target: &NamedNode) -> Result<bool, Error> {
+    /// `target` を対象にした `Open` の衝突があるか。`kind` を渡すと、その種別のものだけを数える。
+    fn has_open_conflict(&self, target: &NamedNode, kind: Option<&str>) -> Result<bool, Error> {
+        let kind_pat = match kind {
+            Some(k) => format!(
+                " ; <{}> \"{}\"",
+                ont("kind")?.as_str(),
+                k.replace('\\', "\\\\").replace('"', "\\\"")
+            ),
+            None => String::new(),
+        };
         let q = format!(
-            "SELECT ?c WHERE {{ GRAPH {} {{ ?c <{}> {target} ; <{}> <{}> }} }}",
+            "SELECT ?c WHERE {{ GRAPH {} {{ ?c <{}> {target} ; <{}> <{}>{kind_pat} }} }}",
             meta()?,
             ont("target")?.as_str(),
             ont("status")?.as_str(),
