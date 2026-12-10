@@ -211,7 +211,7 @@ pub struct IdentityLink {
     pub a: IndividualId, pub b: IndividualId,  // a ≠ b（同じなら SelfLink）
     pub basis: Basis,
     pub proposed_by: ActorId,
-    pub decided_by: Option<ActorId>,
+    pub decided_by: ActorId,                   // 確定した主体（確定済みの接続だけを持つので必ず入る）
     pub introduced: VersionNo,                 // 確定した版
     pub revoked: Option<VersionNo>,            // 取り消した版
     pub revoke_basis: Option<Basis>,
@@ -222,7 +222,7 @@ pub struct IdentityLink {
 | 操作 | 形 |
 |---|---|
 | 主張する | `propose(by, [Candidate::ClaimIdentity{a, b, basis}])` → `confirm`。提案の段階の主張は接続ではなく、読み取りではつながない。提案が取り下げ・却下されても接続は作られない |
-| 取り消す | `propose(by, [Candidate::RevokeIdentity{link, basis}])` → `confirm`。接続の行は消さず、`Revoked` と取り消しの根拠・主体を足す |
+| 取り消す | `propose(by, [Candidate::RevokeIdentity{link, basis}])` → `confirm`。接続の行は消さず、`revoked` の版と取り消しの根拠・主体を足す |
 | 読む | `identity_view(at: Option<VersionNo>) -> IdentityView`（§6）。`introduced ≤ at` かつ（`revoked` が無いか `at < revoked`）の接続だけをつなぐ（`at = None` は最新）。過去の版の読み取りは、あとから取り消しがあっても変わらない |
 
 - 名前が同じだけの 2 個体は、接続が無い限り別の個体である。`IdentityView` は代表への写像と、その根拠となった接続の一覧を持つ。個体は統合されず、同じ個体が複数の代表に寄ることもない（連結成分ごとに 1 つの代表）
@@ -279,7 +279,7 @@ pub trait Backend: Send + Sync {
     fn proposal(&self, id: ProposalId) -> Result<Option<Proposal>, BackendError>;
     fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, BackendError>;
     /// Withdrawn / Rejected への遷移だけを受ける（Confirmed への遷移は `apply` の中だけ）。
-    /// 現在の状態が `Open` でなければ何も書かず `ProposalState` エラーを返す。
+    /// 現在の状態が `Open` でなければ何も書かず `ProposalNotOpen` エラーを返す。
     fn close_proposal(&self, id: ProposalId, to: ProposalState, d: ProposalDecision)
         -> Result<(), BackendError>;
 
@@ -314,7 +314,7 @@ pub trait Backend: Send + Sync {
 5. 取り下げた事実は `retracted`、取り消した接続は `revoked` の版を持ち、行は消えない
 6. 採番（`ProposalId`・`ChangeId`・`LinkId`・`ConflictId`）は永続し、再起動で重ならない
 7. 同じ `FactKey` の事実を、有効なまま二重に持たない（取り下げた行は何本あってもよい）
-8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalState` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い
+8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalNotOpen` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い
 9. `ChangeSet` の前提（対象の個体に開いた同一性の衝突が無いこと）を `apply` の中で確かめ、破れていれば何も書かず `OpenConflict` を返す。衝突の開始（`put_conflict`）は版を進めないが、この前提で `apply` と排他になる
 
 ### 7.3 任意の能力
@@ -374,7 +374,7 @@ pub enum PolicyOutcome {
 
 - `Store` は `ConflictPolicy` を差し替えられる（`Store::with_policy`）。既定の方針は常に `Defer`
 - **不変の決めごと: 同一性の衝突を黙って自動マージしない**。`ConflictKind::Identity` の衝突に対する `AutoResolve` は、`Store` が `PolicyViolation` で拒み、キューに残す。同一性の衝突の解決は、人が `resolve_conflict` で行い、接続の確定は `confirm` を通る（§4.3）。`resolve_conflict` は期待する状態（`Open`）を取り、同時に 2 人が解いたときは後の一方が `ConflictState` で失敗する（Backend 契約、§7.2）
-- 他の種別で `AutoResolve` を許した場合も、衝突はいったんキューに入り、`resolved` の記録に「解いた主体 = 方針の `PolicyId`、根拠」が残る。**`AutoResolve` が変えるのは衝突の状態（`Open → Resolved`）と解決の記録だけで、確定層は変えない**。解決が確定層の変更（候補の採用）を要するときは、方針が `Agent` の主体として `propose` で提案を出し、人の `confirm` を待つ（確定の入口は `confirm` だけ、承認は人だけ、という §4・§2 の決めごとは保たれる）。衝突の解決の記録は版の履歴に入れない（衝突はキューであり、語彙の変更の正本は `Change` だけ）。**キューに入らずに解決する経路を作らない**（原則「衝突と不明の表面化」）
+- 他の種別で `AutoResolve` を許した場合も、衝突はいったんキューに入り、`resolved` の記録に「解いた主体 = 方針の `PolicyId`、根拠」が残る。**`AutoResolve` が変えるのは衝突の状態（`Open → Resolved`）と解決の記録だけで、確定層は変えない**。解決が確定層の変更（候補の採用）を要するときは、方針が `Agent` の主体として `propose` で提案を出し、**衝突は `Open` のまま、その提案の `ProposalId` を結び付けて**人の `confirm` を待つ。衝突は、結び付けた提案が `confirm` されたときに閉じる。提案が `reject`・`withdraw` されたときは、結び付けを外して `Open` のままキューに残る（提案が却下されたのに衝突だけが閉じ、食い違いが確定層に残ったままキューから消える、ということが起きない）（確定の入口は `confirm` だけ、承認は人だけ、という §4・§2 の決めごとは保たれる）。衝突の解決の記録は版の履歴に入れない（衝突はキューであり、語彙の変更の正本は `Change` だけ）。**キューに入らずに解決する経路を作らない**（原則「衝突と不明の表面化」）
 - 開いた `Identity` の衝突が対象に残っている間、その対象の接続の確定は `OpenConflict` で拒む（§4.3 の 5。検査の後に衝突が開いた場合も、`apply` の前提で拒む。§7.2 契約 9）。`ConflictStatus` は `Open` / `Resolved`
 
 ## 9. 未検証の 3 項目をどこで確かめるか
@@ -388,7 +388,7 @@ pub enum PolicyOutcome {
 | 項目 | 内容 |
 |---|---|
 | 草案での場所 | §3.1（採番の永続）、§7.2 契約 6、`BackendConfig`（Store の開き方） |
-| 何が未検証か | Oxigraph の永続化は RocksDB だけで、既定で C++ のビルドが入る（**未確認**。`docs/backend-eval-result.md` §2 は試作の構成だけを記録しており、この主張の根拠を持たない。#8 で Oxigraph の資料に当たって確かめる）。試作は `default-features = false` のメモリ内だけで通した（`docs/backend-eval-result.md` §2）。構想書 §10 の「単一バイナリ」が保てるか、永続でも契約 1〜7 が通るかは未測定 |
+| 何が未検証か | Oxigraph の永続化は RocksDB だけで、既定で C++ のビルドが入る（**未確認**。`docs/backend-eval-result.md` §2 は試作の構成だけを記録しており、この主張の根拠を持たない。#8 で Oxigraph の資料に当たって確かめる）。試作は `default-features = false` のメモリ内だけで通した（`docs/backend-eval-result.md` §2）。構想書 §10 の「単一バイナリ」が保てるか、永続でも契約 1〜9（提案の遷移と衝突の前提を含む。契約 8・9）が通るかは未測定 |
 | 確かめ方（#8） | (1) `rocksdb` 機能つきで、C++ のツールチェーンの無い環境と有る環境のそれぞれでクリーンビルドし、**ビルドの可否・時間・release バイナリの大きさ**を記録する。(2) 適合試験（§7.4）を `Store::open(path)` の永続ストアで通す。**再起動をまたいで**採番が重ならないこと、版 N の読み取りが変わらないことを含める。(3) 永続ストアの書き込みと読み取りの時間を、§9.2 と同じ件数で測る |
 | 暫定の目安 | 利用者が C++ の環境を用意せずにビルドできる配布の形（事前ビルド済みのバイナリを含む）で、単一バイナリの配布が成り立つこと。CI の全体に C++ のビルドを入れず、永続化を任意の機能にして試験できること |
 | 成り立たないとき | SQLite のアダプタ（`rusqlite` bundled。C のビルドのみ）に差し替える判断を kishibashi3 に上げる。trait は変えない |
