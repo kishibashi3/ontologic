@@ -230,6 +230,20 @@ pub fn section(p: &Proto, m: Mapping, version: u64) -> Result<Vec<IssueRow>, Err
              }}",
             asg = asg.as_str()
         )
+    } else if m == Mapping::A {
+        // 案1 は位置ごとにグラフが分かれる。型・題・担当は別のグラフに入りうるので、個体で結合する
+        format!(
+            "SELECT ?i ?t ?a WHERE {{
+               GRAPH {mg} {{ ?g1 <{layer}> <{conf}> ; <{intro}> ?v1 . FILTER(?v1 <= {version}) }}
+               GRAPH ?g1 {{ ?i a <{issue}> }}
+               GRAPH {mg} {{ ?g2 <{layer}> <{conf}> ; <{intro}> ?v2 . FILTER(?v2 <= {version}) }}
+               GRAPH ?g2 {{ ?i <{title}> ?t }}
+               OPTIONAL {{
+                 GRAPH {mg} {{ ?g3 <{layer}> <{conf}> ; <{intro}> ?v3 . FILTER(?v3 <= {version}) }}
+                 GRAPH ?g3 {{ ?i <{asg}> ?a }} }}
+             }}",
+            asg = asg.as_str()
+        )
     } else {
         format!(
             "SELECT ?i ?t ?a WHERE {{
@@ -250,8 +264,10 @@ pub fn section_with_position(p: &Proto, m: Mapping, version: u64) -> Result<usiz
     let q = match m {
         Mapping::A => format!(
             "SELECT ?i ?t ?l WHERE {{
+               GRAPH {mg} {{ ?g1 <{layer}> <{conf}> ; <{intro}> ?v1 . FILTER(?v1 <= {version}) }}
+               GRAPH ?g1 {{ ?i <{ty}> <{issue}> }}
                GRAPH {mg} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v ; <{loc}> ?l . FILTER(?v <= {version}) }}
-               GRAPH ?g {{ ?i <{ty}> <{issue}> ; <{title}> ?t }}
+               GRAPH ?g {{ ?i <{title}> ?t }}
              }}",
             loc = loc.as_str()
         ),
@@ -363,7 +379,30 @@ pub fn cap_add(
             ins(Quad::new(sn.clone(), at, posn, mg))?;
             ins(qd(sn, pn, on, &g))
         }
-        Mapping::Star | Mapping::StarVer => {
+        Mapping::Star => {
+            // 3a: 版はグラフ単位（一括投入と同じ形）。reifier は位置だけ持つ
+            let g = iri(&format!("{G}confirmed/{rec}#v{ver}"))?;
+            ins(Quad::new(g.clone(), layer, conf, mg.clone()))?;
+            ins(Quad::new(g.clone(), intro, ver_lit(ver), mg.clone()))?;
+            ins(Quad::new(g.clone(), recp, nn(rec)?, mg.clone()))?;
+            ins(Quad::new(
+                posn.clone(),
+                locp,
+                Literal::new_simple_literal(pos),
+                mg,
+            ))?;
+            let rf = iri(&format!("{G}fact/{s}-{p}-{o}"))?;
+            ins(qd(sn.clone(), pn.clone(), on.clone(), &g))?;
+            ins(qd(
+                rf.clone(),
+                rdf::REIFIES.into_owned(),
+                Term::Triple(Box::new(Triple::new(sn, pn, on))),
+                &g,
+            ))?;
+            ins(qd(rf, at, posn, &g))
+        }
+        Mapping::StarVer => {
+            // 3b: 版は reifier ごと
             let g = iri(&format!("{G}confirmed/{rec}"))?;
             ins(Quad::new(g.clone(), layer, conf, mg.clone()))?;
             ins(Quad::new(
@@ -409,7 +448,13 @@ pub fn cap_facts_at(pr: &Proto, m: Mapping, n: u64) -> Result<Vec<Row>, Error> {
                GRAPH ?g {{ ?s ?p ?o }}
                OPTIONAL {{ GRAPH {mg} {{ ?s <{at}> ?pp . ?pp <{loc}> ?l }} }} }}"
         ),
-        Mapping::Star | Mapping::StarVer => format!(
+        Mapping::Star => format!(
+            "SELECT ?s ?p ?o ?l WHERE {{
+               GRAPH {mg} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v . OPTIONAL {{ ?g <{retr}> ?r }} {win} }}
+               GRAPH ?g {{ ?rf <{reifies}> <<( ?s ?p ?o )>> ; <{at}> ?pp }}
+               GRAPH {mg} {{ ?pp <{loc}> ?l }} }}"
+        ),
+        Mapping::StarVer => format!(
             "SELECT ?s ?p ?o ?l WHERE {{
                GRAPH {mg} {{ ?g <{layer}> <{conf}> }}
                GRAPH ?g {{ ?rf <{reifies}> <<( ?s ?p ?o )>> ; <{at}> ?pp ; <{intro}> ?v . OPTIONAL {{ ?rf <{retr}> ?r }} {win} }}
@@ -454,7 +499,7 @@ pub fn cap_retract(
     );
     let mg = gm()?;
     let (sn, pn, on) = (nn(s)?, nn(p)?, Literal::new_simple_literal(o));
-    if matches!(m, Mapping::Star | Mapping::StarVer) {
+    if m == Mapping::StarVer {
         let rf = iri(&format!("{G}fact/{s}-{p}-{o}"))?;
         let g = iri(&format!("{G}confirmed/{}", {
             // 記録名は、事実を含むグラフから引く
@@ -484,7 +529,7 @@ pub fn cap_retract(
             .map_err(st)?;
         return Ok(1);
     }
-    // A・Meta: 事実を含む確定層のグラフを探す
+    // A・Meta・3a: 事実を含む確定層のグラフを探す
     let target = Quad::new(sn.clone(), pn.clone(), on.clone(), GraphName::DefaultGraph);
     let mut found: Option<NamedNode> = None;
     for g in pr.store.named_graphs() {
@@ -513,12 +558,15 @@ pub fn cap_retract(
         .quads_for_pattern(None, None, None, Some((&gn).into()))
         .collect::<Result<_, _>>()
         .map_err(st)?;
+    // 3a: 取り消す事実の reifier（位置の注釈）も、新しいグラフには写さない
+    let rf_subject = NamedOrBlankNode::from(iri(&format!("{G}fact/{s}-{p}-{o}"))?);
     let others: Vec<Quad> = others
         .into_iter()
         .filter(|q| {
             !(q.subject == sn.clone().into()
                 && q.predicate == pn
                 && q.object == Term::from(on.clone()))
+                && q.subject != rf_subject
         })
         .collect();
     let mut touched = 1;

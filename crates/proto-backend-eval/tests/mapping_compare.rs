@@ -105,25 +105,34 @@ fn roundtrip_small() {
     }
 }
 
-/// 3 案とも、同じ入力から同じ断面（行）になる（版指定を含む）。
+/// 4 形とも、同じ入力から同じ断面（行）になる。版指定、解決込み、位置の取得の行数を含み、
+/// 位置あたりの事実が 1・4・40 件の場合（事実ごと・個体ごと・10 個体ごと）を回す。
 #[test]
 fn sections_agree() {
-    let sh = Shape {
-        individuals: 2500,
-        pos_facts: 4,
-        per_record: 1000,
-    };
-    let mut prev: Option<(Vec<_>, Vec<_>)> = None;
-    for m in ALL {
-        let p = Proto::new();
-        load(&p, m, &sh).unwrap();
-        let cur = (section(&p, m, 2).unwrap(), section(&p, m, 1).unwrap());
-        assert_eq!(cur.0.len(), 25, "{m:?}");
-        assert_eq!(cur.1.len(), 20, "{m:?}"); // 版 1 は個体 0..2000 の課題 20
-        if let Some(pv) = &prev {
-            assert_eq!(pv, &cur, "{m:?}");
+    for pos_facts in [1usize, 4, 40] {
+        let sh = Shape {
+            individuals: 2500,
+            pos_facts,
+            per_record: 1000,
+        };
+        let mut prev: Option<(Vec<_>, Vec<_>, Vec<_>, usize)> = None;
+        for m in ALL {
+            let p = Proto::new();
+            load(&p, m, &sh).unwrap();
+            let sec2 = section(&p, m, 2).unwrap();
+            let sec1 = section(&p, m, 1).unwrap();
+            assert_eq!(sec2.len(), 25, "{m:?} pos_facts={pos_facts}");
+            assert_eq!(sec1.len(), 20, "{m:?} pos_facts={pos_facts}"); // 版 1 は個体 0..2000 の課題 20
+            let pos_rows = section_with_position(&p, m, 2).unwrap();
+            assert_eq!(pos_rows, 25, "{m:?} pos_facts={pos_facts} 位置の取得");
+            p.load_bulk_links(2500, 25).unwrap();
+            let resolved = section(&p, m, 2).unwrap();
+            let cur = (sec2, sec1, resolved, pos_rows);
+            if let Some(pv) = &prev {
+                assert_eq!(pv, &cur, "{m:?} pos_facts={pos_facts}");
+            }
+            prev = Some(cur);
         }
-        prev = Some(cur);
     }
 }
 
