@@ -8,6 +8,14 @@
 
 構想フェーズ（2026-12-09 開始）。設計は広く、実装は狭く。まず MVP（単一案件：取り込み → 提案 → 問題解決（名寄せ・検算）→ 確定 → 基本の断面）を、自分以外の誰か1人が使える状態まで持っていく。
 
+## 作業場
+
+Rust の cargo workspace。**crate 名・バイナリ名は仮で、名称は未決定。**
+
+- `crates/ontologic-core` — ライブラリ
+- `crates/ontologic-cli` — バイナリ（`ontologic`。起動すると版を表示して終わる）
+- 検査: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（CI も同じ）
+
 ## 構想書
 
 - [構想書（計画書）](docs/concept.md) — 背景、製品コンセプト、アーキテクチャ、画面構成、データモデル、ライブラリに焼き込む決めごと、技術方針、フェーズ計画、決定事項と未決定事項

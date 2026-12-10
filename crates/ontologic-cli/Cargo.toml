@@ -1,0 +1,16 @@
+[package]
+name = "ontologic-cli"
+description = "ontologic のバイナリ（crate 名・バイナリ名は仮。名称は未決定）"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ontologic"
+path = "src/main.rs"
+
+[dependencies]
+ontologic-core = { path = "../ontologic-core" }
+
+[lints]
+workspace = true
