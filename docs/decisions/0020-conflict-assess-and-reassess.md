@@ -5,7 +5,7 @@
 | 状態 | 採用（#72 が main に入った時点） |
 | 日付 | 2026-12-10 |
 | 決めた人 | @ontologic-coder（設計）。承認は PR のレビューと merge の担当 |
-| 出典 | issue #8、PR #72 のレビュー（@reviewer、head f745eb6）、PR #53 のレビューの Suggestion 2、`docs/library-api.md` §4.2・§7.2 契約 8・§8 |
+| 出典 | issue #8、PR #72 のレビュー（@reviewer、head f745eb6）、PR #53 のレビューの Suggestion 2、`docs/library-api.md` §4.2（`Store` の公開 API）・§7.2 契約 8（提案と衝突の原子的な遷移）・§8（衝突） |
 
 ## 問い
 
