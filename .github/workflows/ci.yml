@@ -25,10 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add clippy
+      - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
       - run: cargo clippy --all-targets -- -D warnings
 
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
       - run: cargo test
+
+  release-dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
+      - run: cargo build --locked --release -p ontologic-cli
+      - run: bash scripts/check-release-dashboard.sh

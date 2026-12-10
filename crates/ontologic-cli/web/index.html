@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>案件ダッシュボード</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    main { max-width: 56rem; margin: 4rem auto; padding: 0 1.5rem; }
+    h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); }
+    #empty-state { border: 1px solid GrayText; border-radius: .5rem; padding: 2rem; }
+  </style>
+  <script type="module" src="/dashboard.js"></script>
+</head>
+<body>
+  <main>
+    <h1>案件ダッシュボード</h1>
+    <p id="empty-state"></p>
+  </main>
+</body>
+</html>
