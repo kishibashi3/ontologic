@@ -97,3 +97,13 @@ pub fn seed(p: &Proto) -> Vec<oxigraph::model::NamedNode> {
         .unwrap();
     vec![ga, gb]
 }
+
+pub fn count_confirmed_facts(p: &Proto) -> String {
+    let q = format!(
+        "SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH <{}meta> {{ ?g <{}> <{}> }} GRAPH ?g {{ ?s ?p ?o }} }}",
+        proto_backend_eval::G,
+        ont("layer"),
+        ont("Confirmed")
+    );
+    p.select(&q).unwrap()[0][0].as_ref().unwrap().to_string()
+}

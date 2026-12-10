@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use oxigraph::model::vocab::rdf;
+use oxigraph::model::vocab::{rdf, xsd};
 use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use oxigraph::store::Store;
@@ -237,6 +237,100 @@ impl Proto {
             self.store.insert(&q).map_err(st)?;
         }
         Ok(g)
+    }
+
+    // ---- 確定 ----
+
+    /// 現在の版（確定のたびに 1 つ進む）。確定が無ければ 0。
+    pub fn version(&self) -> Result<u64, Error> {
+        let q = format!(
+            "SELECT (MAX(?v) AS ?m) WHERE {{ GRAPH {} {{ ?c a <{}> ; <{}> ?v }} }}",
+            meta()?,
+            ont("Change")?.as_str(),
+            ont("version")?.as_str()
+        );
+        match self.select(&q)?.first().and_then(|r| r[0].clone()) {
+            Some(Term::Literal(l)) => l.value().parse().map_err(st),
+            _ => Ok(0),
+        }
+    }
+
+    fn new_change(&self, approver: &str) -> Result<(NamedNode, u64), Error> {
+        let v = self.version()? + 1;
+        let c = iri(&format!("{G}change/{v}"))?;
+        self.put_meta_type(&c, "Change")?;
+        self.put_meta(
+            &c,
+            "version",
+            Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
+        )?;
+        self.put_meta(&c, "approvedBy", self.actor(approver)?)?;
+        Ok((c, v))
+    }
+
+    /// 提案層のグラフを確定層へ移す。承認者は、どのグラフの提案者とも違う主体でなければならない。
+    /// 移したら版が 1 つ進む。返り値は新しい版。
+    pub fn confirm(&self, graphs: &[NamedNode], approver: &str) -> Result<u64, Error> {
+        let appr = iri(approver)?;
+        for g in graphs {
+            if !self.has_meta(g, "layer", &ont("Proposal")?)? {
+                return Err(Error::NotFound);
+            }
+            if self.get_meta(g, "proposedBy")? == Some(Term::NamedNode(appr.clone())) {
+                return Err(Error::SelfApproval);
+            }
+        }
+        let (change, v) = self.new_change(approver)?;
+        for g in graphs {
+            let g2 = iri(&g.as_str().replacen("/proposal/", "/confirmed/", 1))?;
+            let proposer = self.get_meta(g, "proposedBy")?.ok_or(Error::NotFound)?;
+            // 事実を移す（挿入と削除を 1 つの更新で）
+            self.update(&format!(
+                "DELETE {{ GRAPH {g} {{ ?s ?p ?o }} }} INSERT {{ GRAPH {g2} {{ ?s ?p ?o }} }} WHERE {{ GRAPH {g} {{ ?s ?p ?o }} }}"
+            ))?;
+            // グラフの素性を引き継ぐ
+            for k in ["record", "location"] {
+                if let Some(t) = self.get_meta(g, k)? {
+                    self.put_meta(&g2, k, t)?;
+                }
+            }
+            self.put_meta(&g2, "layer", ont("Confirmed")?)?;
+            self.put_meta(
+                &g2,
+                "introducedIn",
+                Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
+            )?;
+            self.put_meta(&g2, "proposedBy", proposer.clone())?;
+            self.put_meta(&g2, "approvedBy", appr.clone())?;
+            self.update(&format!(
+                "DELETE WHERE {{ GRAPH {} {{ {g} ?p ?o }} }}",
+                meta()?
+            ))?;
+            self.put_meta(&change, "to", g2)?;
+            self.put_meta(&change, "proposedBy", proposer)?;
+        }
+        Ok(v)
+    }
+
+    /// 確定層のグラフを取り下げる（消さず、外れた版を記録する）。版が 1 つ進む。
+    pub fn retract(&self, graph: &NamedNode, proposer: &str, approver: &str) -> Result<u64, Error> {
+        if proposer == approver {
+            return Err(Error::SelfApproval);
+        }
+        if !self.has_meta(graph, "layer", &ont("Confirmed")?)?
+            || self.get_meta(graph, "retractedIn")?.is_some()
+        {
+            return Err(Error::NotFound);
+        }
+        let (change, v) = self.new_change(approver)?;
+        self.put_meta(&change, "proposedBy", self.actor(proposer)?)?;
+        self.put_meta(&change, "retracts", graph.clone())?;
+        self.put_meta(
+            graph,
+            "retractedIn",
+            Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
+        )?;
+        Ok(v)
     }
 
     // ---- 接続（名寄せ） ----
