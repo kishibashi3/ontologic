@@ -147,6 +147,20 @@ impl RecordIndex {
     /// 保存済みの原文と出所から索引を作り直す。取り込みと同じリーダーを指定する。
     /// 対応するリーダーが無い出所は索引に含めない。
     ///
+    /// 取り込みによる索引の更新と直列化するため、バックエンドを読み取る間も
+    /// SQLite の書き込みトランザクションを保持する。返される future は
+    /// `Send` を実装しないため、`tokio::spawn` には渡せない。呼び出し元で直接 `.await` できる。
+    ///
+    /// ```compile_fail,E0277
+    /// use ontologic_core::{OxigraphBackend, Store, record_readers::RecordReaders, records::RecordIndex};
+    ///
+    /// fn require_send<T: Send>(_: T) {}
+    ///
+    /// fn rebuild(index: &mut RecordIndex, store: &Store<OxigraphBackend>, readers: &RecordReaders) {
+    ///     require_send(index.rebuild(store, readers));
+    /// }
+    /// ```
+    ///
     /// # Errors
     /// バックエンドの読み取り、テキスト抽出、索引への書き込みに失敗した場合。
     /// エラー時は既存の索引を保持する。
@@ -293,4 +307,68 @@ fn indexed_record(row: &Row<'_>) -> rusqlite::Result<IndexedRecord> {
 
 fn invalid_column(column: usize, error: crate::model::ModelError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OxigraphBackend;
+    use crate::conformance::block_on;
+
+    fn register(
+        store: &Store<OxigraphBackend>,
+        origin: &str,
+        body: &[u8],
+    ) -> Result<RecordId, crate::Error> {
+        block_on(store.register_record(NewRecord {
+            body: body.to_vec(),
+            origin: origin.into(),
+            content_hash: format!("{:x}", Sha256::digest(body)),
+        }))
+    }
+
+    #[test]
+    fn rebuild_preserves_existing_index_on_reader_error() -> Result<(), ReaderError> {
+        let store = Store::in_memory()?;
+        let readers = RecordReaders::default();
+        let mut index = RecordIndex::open(":memory:")?;
+        register(&store, "existing.txt", b"existing searchable text")?;
+        block_on(index.rebuild(&store, &readers))?;
+        let records = index.list()?;
+        let hits = index.search("searchable")?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(hits.len(), 1);
+
+        let added = register(&store, "added.txt", b"searchable text")?;
+        let invalid = register(&store, "invalid.txt", &[0xff])?;
+        // 抽出エラーの前に追加の記録が書き込まれる順序を確かめる。
+        assert!(added.as_str() < invalid.as_str());
+        let error = block_on(index.rebuild(&store, &readers)).err();
+        assert!(error.is_some_and(|error| error.to_string().starts_with("invalid.txt:")));
+        assert_eq!(index.list()?, records);
+        assert_eq!(index.search("searchable")?, hits);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_skips_origins_without_readers() -> Result<(), ReaderError> {
+        let store = Store::in_memory()?;
+        let readers = RecordReaders::default();
+        let mut index = RecordIndex::open(":memory:")?;
+        let unsupported = register(&store, "unsupported.unknown", &[0xff, 1])?;
+        let id = register(&store, "supported.txt", b"searchable text")?;
+        register(&store, "alias.unknown", b"searchable text")?;
+        assert!(unsupported.as_str() < id.as_str());
+
+        block_on(index.rebuild(&store, &readers))?;
+        assert_eq!(
+            index.list()?,
+            vec![IndexedRecord {
+                id,
+                origin: "supported.txt".into(),
+            }]
+        );
+        assert_eq!(index.search("searchable")?.len(), 1);
+        Ok(())
+    }
 }
