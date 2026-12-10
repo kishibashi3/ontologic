@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ontologic_core::{
     Store,
-    backend::NewRecord,
+    backend::{Backend, NewRecord},
     model::{Actor, Approver, Candidate, Fact, Iri, Literal, Location, RecordId, Term},
 };
 use oxigraph::io::{RdfFormat, RdfParser};
@@ -94,7 +94,7 @@ fn vocabulary_version(quads: &[Quad]) -> Result<String, Box<dyn Error>> {
 }
 
 async fn sourced_fact(
-    store: &Store,
+    store: &Store<impl Backend>,
     record: &RecordId,
     quad: Quad,
 ) -> Result<Fact, Box<dyn Error>> {
