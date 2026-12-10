@@ -1,2 +1,4 @@
 /target
 .ontologic/
+
+/crates/ontologic-cli/web/node_modules/
