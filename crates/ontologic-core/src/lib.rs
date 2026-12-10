@@ -1,6 +1,21 @@
 //! ontologic のライブラリ。
 
+mod backend;
+pub mod conformance;
+mod error;
 mod issue_workflow;
+mod model;
+mod oxigraph_backend;
+mod store;
+mod types;
+mod wire;
+
+pub use backend::*;
+pub use error::{BackendError, Error};
+pub use model::*;
+pub use oxigraph_backend::OxigraphBackend;
+pub use store::{ConflictPolicy, PolicyOutcome, Store};
+pub use types::*;
 
 pub use issue_workflow::run_issue_workflow;
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。
