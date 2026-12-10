@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
+| 版 | v2 |
 | 所有者 | kishibashi3 |
 | 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`docs/norms/project.md` v2 |
 
@@ -26,9 +26,9 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 ## 作業の手順
 
 1. **branch を切る**: issue ごとに `git worktree add ../wt-ontologic-<issue> -b <prefix><issue>-<slug> origin/main` で別の作業ツリーを作る（main の checkout は他の作業者も読む）
-2. **検査を通す**: push 前に `cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・`cargo test` を実行する（画面の TypeScript がある issue は、その issue に書かれた検査も通す）
+2. **検査を通す**。push 前に手元で通す Rust の検査は `cargo fmt --check` だけとする。ローカルのフルビルドを push の条件にしない。Clippy とテストは CI の結果で判定し、CI が失敗したら修正して再度 push する。画面の TypeScript がある issue は、その issue に書かれた検査も通す。
 3. **判断を記録する**: 構想書・規範・issue に書かれていない設計上の選択をしたら、同じ PR で `docs/decisions/` に記録を足す（`docs/norms/project.md` 第 5.2 節）
-4. **PR を作る**: 本文に `Closes #<issue>` を書く。完成したら「以降 push しません」と PR に書く（head の固定の宣言）
+4. **PR を作る**: 本文に `Closes #<issue>` を書く。現在の head の CI が成功し、変更が完成したら「以降 push しません」と PR に書く（head の固定の宣言）
 5. **レビューを頼む**: コアライブラリに触れる PR は、自分以外の承認が無いと merge できない（`docs/norms/project.md` 第 5.1 節）。頼み方は、この repo を運用する環境の文書に従う
 
 ## 決めないこと
@@ -59,6 +59,12 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 
 - **不明点は推測で進めない**: 仕様が不明なら issue に質問を書く
 - **案件の実データを repo に入れない**: 試験の入力は作った例だけを使う。構想書の想定は機密を含む案件の記録であり、ローカルファーストを原則にしている。公開の repo に書かないものと秘密情報の扱いは `docs/norms/security.md` に従う
+
+## 改訂の記録
+
+| 版 | 日付 | 所有者 | 変更の要旨 | 根拠 |
+|---|---|---|---|---|
+| v2 | `coder/v2` の tag が指す commit の日付（committer date） | kishibashi3 | push 前の Rust の検査を rustfmt に絞り、Clippy とテストを CI で判定する。CI 成功後に head の固定を宣言する | [issue #69](https://github.com/kishibashi3/ontologic/issues/69) |
 
 ---
 

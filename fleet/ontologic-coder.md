@@ -6,7 +6,7 @@
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/roles/coder.md` v1、`fleet/README.md` v1 |
+| 準拠先 | `docs/roles/coder.md` v2、`fleet/README.md` v1 |
 
 ## 自己認識
 
