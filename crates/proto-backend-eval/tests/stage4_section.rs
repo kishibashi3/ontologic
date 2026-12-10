@@ -1,3 +1,7 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "テストの補助。失敗はそのままテストの失敗"
+)]
 mod common;
 use common::*;
 use oxigraph::io::RdfFormat;
