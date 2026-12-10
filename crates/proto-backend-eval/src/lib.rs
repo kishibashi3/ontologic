@@ -1,8 +1,11 @@
 //! バックエンド評価（#2 の `docs/backend-eval.md` §2・§5）の試作。Oxigraph のメモリ内ストア上に、
 //! 「提案→接続→確定→断面」の 1 本を書く。コアライブラリの API ではない。
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use oxigraph::model::vocab::rdf;
-use oxigraph::model::{GraphName, Literal, NamedNode, Quad, Term};
+use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use oxigraph::store::Store;
 
@@ -54,6 +57,7 @@ pub struct IssueRow {
 
 pub struct Proto {
     store: Store,
+    seq: AtomicU64,
 }
 
 fn ont(local: &str) -> Result<NamedNode, Error> {
@@ -86,6 +90,7 @@ impl Proto {
     pub fn try_new() -> Result<Self, Error> {
         let p = Proto {
             store: Store::new().map_err(st)?,
+            seq: AtomicU64::new(0),
         };
         // 「記録なし」を、明示の記録として最初から登録する
         p.add_record(&format!("{ONT}NoRecord"))?;
@@ -104,13 +109,65 @@ impl Proto {
         &self.store
     }
 
+    fn next(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     fn put(&self, g: &NamedNode, s: &NamedNode, p: &str, o: impl Into<Term>) -> Result<(), Error> {
         let q = Quad::new(s.clone(), ont(p)?, o, GraphName::NamedNode(g.clone()));
         self.store.insert(&q).map_err(st)
     }
 
+    fn put_meta_type(&self, s: &NamedNode, class: &str) -> Result<(), Error> {
+        let q = Quad::new(
+            s.clone(),
+            rdf::TYPE,
+            ont(class)?,
+            GraphName::NamedNode(meta()?),
+        );
+        self.store.insert(&q).map_err(st)
+    }
+
     fn put_meta(&self, s: &NamedNode, p: &str, o: impl Into<Term>) -> Result<(), Error> {
         self.put(&meta()?, s, p, o)
+    }
+
+    /// 管理グラフの `<s> ont:<p> ?o` の値を 1 つ読む
+    fn get_meta(&self, s: &NamedNode, p: &str) -> Result<Option<Term>, Error> {
+        let pn = ont(p)?;
+        let m = meta()?;
+        let sub: NamedOrBlankNode = s.clone().into();
+        match self
+            .store
+            .quads_for_pattern(
+                Some((&sub).into()),
+                Some((&pn).into()),
+                None,
+                Some((&GraphName::NamedNode(m)).into()),
+            )
+            .next()
+        {
+            Some(q) => Ok(Some(q.map_err(st)?.object)),
+            None => Ok(None),
+        }
+    }
+
+    fn has_meta(&self, s: &NamedNode, p: &str, o: &NamedNode) -> Result<bool, Error> {
+        Ok(self.get_meta(s, p)? == Some(Term::NamedNode(o.clone())))
+    }
+
+    fn set_meta(&self, s: &NamedNode, p: &str, o: impl Into<Term>) -> Result<(), Error> {
+        self.update(&format!(
+            "DELETE WHERE {{ GRAPH {} {{ {} {} ?o }} }}",
+            meta()?,
+            s,
+            ont(p)?
+        ))?;
+        self.put_meta(s, p, o)
+    }
+
+    fn update(&self, q: &str) -> Result<(), Error> {
+        self.store.update(q).map_err(st)
     }
 
     /// SELECT を実行し、各行を変数の順に並べて返す
@@ -180,6 +237,138 @@ impl Proto {
             self.store.insert(&q).map_err(st)?;
         }
         Ok(g)
+    }
+
+    // ---- 接続（名寄せ） ----
+
+    fn actor(&self, by: &str) -> Result<NamedNode, Error> {
+        iri(by)
+    }
+
+    /// 同一性の主張（根拠つき）を提案する。`owl:sameAs` は使わない。根拠が空なら入らない。
+    pub fn link_propose(
+        &self,
+        a: &str,
+        b: &str,
+        basis: &str,
+        by: &str,
+    ) -> Result<NamedNode, Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
+        let l = iri(&format!("{G}link/{}", self.next()))?;
+        self.put_meta_type(&l, "IdentityLink")?;
+        self.put_meta(&l, "a", iri(a)?)?;
+        self.put_meta(&l, "b", iri(b)?)?;
+        self.put_meta(&l, "basis", Literal::new_simple_literal(basis))?;
+        self.put_meta(&l, "status", ont("Proposed")?)?;
+        self.put_meta(&l, "proposedBy", self.actor(by)?)?;
+        Ok(l)
+    }
+
+    /// 接続を確定する。提案者と同じ主体は承認できない。未解決の衝突が対象にあれば確定しない。
+    pub fn link_confirm(&self, link: &NamedNode, approver: &str) -> Result<(), Error> {
+        if self.get_meta(link, "proposedBy")? == Some(Term::NamedNode(iri(approver)?)) {
+            return Err(Error::SelfApproval);
+        }
+        if self.has_meta(link, "status", &ont("Revoked")?)? {
+            return Err(Error::NotFound);
+        }
+        if self.has_open_conflict(link)? {
+            return Err(Error::OpenConflict);
+        }
+        self.set_meta(link, "status", ont("Confirmed")?)?;
+        self.put_meta(link, "decidedBy", self.actor(approver)?)
+    }
+
+    /// 接続を取り消す。消さず、状態を `Revoked` にして、取り消しの根拠と主体を足す。
+    pub fn link_revoke(&self, link: &NamedNode, by: &str, basis: &str) -> Result<(), Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
+        self.set_meta(link, "status", ont("Revoked")?)?;
+        self.put_meta(link, "revokedBy", self.actor(by)?)?;
+        self.put_meta(link, "revokeBasis", Literal::new_simple_literal(basis))
+    }
+
+    // ---- 衝突 ----
+
+    /// 衝突（対象・種別・候補・根拠）を開く。
+    pub fn conflict_open(
+        &self,
+        target: &NamedNode,
+        kind: &str,
+        candidates: &[&str],
+        basis: &str,
+    ) -> Result<NamedNode, Error> {
+        let c = iri(&format!("{G}conflict/{}", self.next()))?;
+        self.put_meta_type(&c, "Conflict")?;
+        self.put_meta(&c, "target", target.clone())?;
+        self.put_meta(&c, "kind", Literal::new_simple_literal(kind))?;
+        for cand in candidates {
+            self.put_meta(&c, "candidate", iri(cand)?)?;
+        }
+        self.put_meta(&c, "basis", Literal::new_simple_literal(basis))?;
+        self.put_meta(&c, "status", ont("Open")?)?;
+        Ok(c)
+    }
+
+    pub fn conflict_resolve(&self, c: &NamedNode, by: &str, basis: &str) -> Result<(), Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
+        self.set_meta(c, "status", ont("Resolved")?)?;
+        self.put_meta(c, "resolvedBy", self.actor(by)?)?;
+        self.put_meta(c, "resolutionBasis", Literal::new_simple_literal(basis))
+    }
+
+    fn has_open_conflict(&self, target: &NamedNode) -> Result<bool, Error> {
+        let q = format!(
+            "SELECT ?c WHERE {{ GRAPH {} {{ ?c <{}> {target} ; <{}> <{}> }} }}",
+            meta()?,
+            ont("target")?.as_str(),
+            ont("status")?.as_str(),
+            ont("Open")?.as_str()
+        );
+        Ok(!self.select(&q)?.is_empty())
+    }
+
+    /// 確定していて取り消されていない接続から、個体の代表（辞書順で最小）を引く表を作る。
+    pub fn identity_map(&self) -> Result<HashMap<String, String>, Error> {
+        let q = format!(
+            "SELECT ?a ?b WHERE {{ GRAPH {} {{ ?l a <{}> ; <{}> ?a ; <{}> ?b ; <{}> <{}> }} }}",
+            meta()?,
+            ont("IdentityLink")?.as_str(),
+            ont("a")?.as_str(),
+            ont("b")?.as_str(),
+            ont("status")?.as_str(),
+            ont("Confirmed")?.as_str()
+        );
+        let mut parent: HashMap<String, String> = HashMap::new();
+        fn find(parent: &mut HashMap<String, String>, x: &str) -> String {
+            let mut r = x.to_owned();
+            while let Some(p) = parent.get(&r) {
+                if *p == r {
+                    break;
+                }
+                r = p.clone();
+            }
+            parent.entry(r.clone()).or_insert_with(|| r.clone());
+            r
+        }
+        for row in self.select(&q)? {
+            let (Some(Term::NamedNode(a)), Some(Term::NamedNode(b))) = (&row[0], &row[1]) else {
+                continue;
+            };
+            let (ra, rb) = (find(&mut parent, a.as_str()), find(&mut parent, b.as_str()));
+            let (lo, hi) = if ra <= rb { (ra, rb) } else { (rb, ra) };
+            parent.insert(hi, lo);
+        }
+        let keys: Vec<String> = parent.keys().cloned().collect();
+        Ok(keys
+            .into_iter()
+            .map(|k| (k.clone(), find(&mut parent, &k)))
+            .collect())
     }
 }
 
