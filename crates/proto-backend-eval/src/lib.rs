@@ -568,7 +568,9 @@ impl Proto {
             let p = if is_issue { asg.clone() } else { rel.clone() };
             quads.push(Quad::new(s, p, other, gn));
         }
-        self.store.bulk_loader().load_quads(quads).map_err(st)
+        let mut loader = self.store.bulk_loader();
+        loader.load_quads(quads).map_err(st)?;
+        loader.commit().map_err(st)
     }
 
     // ---- 接続（名寄せ） ----

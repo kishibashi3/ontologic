@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 oxigraph = { version = "0.5.14", default-features = false }
+
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
