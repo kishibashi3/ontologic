@@ -35,16 +35,20 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 
 CLI の実行やバックエンドの実測に使う実行ファイルは、CI のアーティファクトから取得する。作業端末で `cargo build` や `cargo test --release` を実行してビルドし直さない。
 
-GitHub Actions で対象のコミットの CI 実行 ID を調べる。ダウンロードの前に `headSha` が実行したいコミットの SHA と一致することを確認する。
+GitHub Actions で、対象のコミットをビルドした `main` の push による CI 実行 ID を調べる。最初のコマンドで `event` が `push`、`headBranch` が `main`、`headSha` が対象のコミットの SHA であることを確認してからダウンロードする。PR の CI は、PR の変更を取り込み先に仮にマージしたコミットをビルドする。この場合、`headSha` は PR の先端を指す。
 
 ```sh
-gh run view <run-id> -R kishibashi3/ontologic --json headSha --jq .headSha
+gh run view <run-id> -R kishibashi3/ontologic --json event,headBranch,headSha --jq '[.event,.headBranch,.headSha]'
 gh run download <run-id> -R kishibashi3/ontologic -n ontologic-linux-x86_64 -D ci-binaries
 tar -xzf ci-binaries/ontologic-linux-x86_64.tar.gz -C ci-binaries
 ./ci-binaries/ontologic --version
 ```
 
-実行ファイルは Ubuntu 24.04 の x86_64 ランナーでビルドする。実測では、対象のコミットのリポジトリで `ci-binaries/backend-eval/` に展開したテスト実行ファイルを選び、`--ignored` を付けて実行する。テスト名と実行条件は `docs/backend-eval-result.md` を参照する。
+実行ファイルは Ubuntu 24.04 の x86_64 ランナーでビルドする。実測では、対象のコミットのリポジトリで `ci-binaries/backend-eval/` に展開したテスト実行ファイルを選び、`--ignored` を付けて実行する。ファイル名は `<テスト名>-<ハッシュ>` の形式になる。テスト名と実行条件は `docs/backend-eval-result.md` を参照する。たとえば、`stage4_section` の `measure_graphs_and_links` は次のように実行する。
+
+```sh
+./ci-binaries/backend-eval/stage4_section-* --ignored --nocapture measure_graphs_and_links
+```
 
 ## 決めないこと
 
@@ -80,7 +84,6 @@ tar -xzf ci-binaries/ontologic-linux-x86_64.tar.gz -C ci-binaries
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠 |
 |---|---|---|---|---|
 | v2 | `coder/v2` の tag が指す commit の日付（committer date） | kishibashi3 | push 前の Rust の検査を rustfmt に絞り、Clippy とテストを CI で判定する。CI 成功後に head の固定を宣言する | [issue #69](https://github.com/kishibashi3/ontologic/issues/69) |
-
 | v3 | `coder/v3` の tag が指す commit の日付（committer date） | kishibashi3 | CLI とバックエンドの実測に使う実行ファイルを CI から取得し、取得元のコミットを確認する手順を追加する | [issue #71](https://github.com/kishibashi3/ontologic/issues/71) |
 
 ---
