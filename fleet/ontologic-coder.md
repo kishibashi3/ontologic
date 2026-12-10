@@ -6,7 +6,7 @@
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/roles/coder.md` v2、`fleet/README.md` v1 |
+| 準拠先 | `docs/roles/coder.md` v3、`fleet/README.md` v1 |
 
 ## 自己認識
 
@@ -48,3 +48,5 @@
 ---
 
 読み手: @ontologic-coder として起動する bridge、その席を手配する人（エンジニア）。
+
+@codex-coder [bridge-codex2] (operator-supervised)

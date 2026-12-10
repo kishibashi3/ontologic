@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | v2 |
+| 版 | v3 |
 | 所有者 | kishibashi3 |
 | 準拠先 | 根の `CLAUDE.md`「規範の核」v1、`docs/norms/project.md` v2 |
 
@@ -30,6 +30,25 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 3. **判断を記録する**: 構想書・規範・issue に書かれていない設計上の選択をしたら、同じ PR で `docs/decisions/` に記録を足す（`docs/norms/project.md` 第 5.2 節）
 4. **PR を作る**: 本文に `Closes #<issue>` を書く。現在の head の CI が成功し、変更が完成したら「以降 push しません」と PR に書く（head の固定の宣言）
 5. **レビューを頼む**: コアライブラリに触れる PR は、自分以外の承認が無いと merge できない（`docs/norms/project.md` 第 5.1 節）。頼み方は、この repo を運用する環境の文書に従う
+
+## CI の実行ファイル
+
+CLI の実行やバックエンドの実測に使う実行ファイルは、CI のアーティファクトから取得する。作業端末で `cargo build` や `cargo test --release` を実行してビルドし直さない。
+
+GitHub Actions で、対象のコミットをビルドした `main` の push による CI 実行 ID を調べる。最初のコマンドで `event` が `push`、`headBranch` が `main`、`headSha` が対象のコミットの SHA であることを確認してからダウンロードする。PR の CI は、PR の変更を取り込み先に仮にマージしたコミットをビルドする。この場合、`headSha` は PR の先端を指す。
+
+```sh
+gh run view <run-id> -R kishibashi3/ontologic --json event,headBranch,headSha --jq '[.event,.headBranch,.headSha]'
+gh run download <run-id> -R kishibashi3/ontologic -n ontologic-linux-x86_64 -D ci-binaries
+tar -xzf ci-binaries/ontologic-linux-x86_64.tar.gz -C ci-binaries
+./ci-binaries/ontologic --version
+```
+
+実行ファイルは Ubuntu 24.04 の x86_64 ランナーでビルドする。実測では、対象のコミットのリポジトリで `ci-binaries/backend-eval/` に展開したテスト実行ファイルを選び、`--ignored` を付けて実行する。ファイル名は `<テスト名>-<ハッシュ>` の形式になる。テスト名と実行条件は `docs/backend-eval-result.md` を参照する。たとえば、`stage4_section` の `measure_graphs_and_links` は次のように実行する。
+
+```sh
+./ci-binaries/backend-eval/stage4_section-* --ignored --nocapture measure_graphs_and_links
+```
 
 ## 決めないこと
 
@@ -65,7 +84,10 @@ ontologic（オントロジー中心プロジェクト管理の OSS。Rust の�
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠 |
 |---|---|---|---|---|
 | v2 | `coder/v2` の tag が指す commit の日付（committer date） | kishibashi3 | push 前の Rust の検査を rustfmt に絞り、Clippy とテストを CI で判定する。CI 成功後に head の固定を宣言する | [issue #69](https://github.com/kishibashi3/ontologic/issues/69) |
+| v3 | `coder/v3` の tag が指す commit の日付（committer date） | kishibashi3 | CLI とバックエンドの実測に使う実行ファイルを CI から取得し、取得元のコミットを確認する手順を追加する | [issue #71](https://github.com/kishibashi3/ontologic/issues/71) |
 
 ---
 
 読み手: Coder の役割を担う人または AI エージェント、その役割の文書を改訂する人（エンジニア）。
+
+@codex-coder [bridge-codex2] (operator-supervised)
