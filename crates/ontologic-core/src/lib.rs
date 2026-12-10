@@ -1,5 +1,6 @@
 //! ontologic のライブラリ。
 
+pub mod backend;
 mod issue_workflow;
 pub mod model;
 
