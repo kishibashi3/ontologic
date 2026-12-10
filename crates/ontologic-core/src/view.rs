@@ -4,9 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{
-    ActorId, Basis, ChangeId, Fact, FactKey, IndividualId, LinkId, VersionNo,
-};
+use crate::model::{ActorId, Basis, ChangeId, Fact, FactKey, IndividualId, LinkId, VersionNo};
 
 /// 確定層から読んだ事実。
 #[derive(Debug, Clone, PartialEq, Eq)]

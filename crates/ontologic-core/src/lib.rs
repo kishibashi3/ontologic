@@ -8,6 +8,7 @@ pub mod model;
 mod oxigraph_backend;
 mod store;
 mod view;
+mod wire;
 
 pub use error::Error;
 pub use issue_workflow::run_issue_workflow;

@@ -162,6 +162,30 @@ impl IndividualId {
     pub fn local(&self) -> &str {
         &self.local
     }
+
+    /// 事実の主語に使う IRI。名前空間と名前を別々にパーセント符号化して並べるので、
+    /// 名前空間が違えば（同名でも）違う IRI になる。
+    #[must_use]
+    pub fn iri(&self) -> Iri {
+        Iri(format!(
+            "urn:ontologic:ind:{}:{}",
+            pct(self.ns.as_str()),
+            pct(&self.local)
+        ))
+    }
+}
+
+/// 英数字と `-._~` 以外をパーセント符号化する（`:` も符号化するので、区切りに使える）。
+pub(crate) fn pct(s: &str) -> String {
+    use std::fmt::Write as _;
+    s.bytes().fold(String::new(), |mut o, b| {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            o.push(char::from(b));
+        } else {
+            let _ = write!(o, "%{b:02X}");
+        }
+        o
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
