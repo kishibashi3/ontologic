@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use oxigraph::io::RdfFormat;
 use oxigraph::model::vocab::{rdf, xsd};
 use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
@@ -426,6 +427,148 @@ impl Proto {
             Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
         )?;
         Ok(v)
+    }
+
+    // ---- 断面 ----
+
+    /// 課題の一覧を、描画のたびに確定層から生成する。保存しない。
+    /// `version` を指すと、その版の時点の断面になる（`None` は現在の版）。
+    /// 個体は、確定していて取り消されていない接続の代表に寄せる。
+    pub fn section_issues(&self, version: Option<u64>) -> Result<Vec<IssueRow>, Error> {
+        let n = match version {
+            Some(v) => v,
+            None => self.version()?,
+        };
+        let q = format!(
+            "SELECT ?i ?t ?a WHERE {{
+               GRAPH {m} {{ ?g <{layer}> <{conf}> ; <{intro}> ?v . OPTIONAL {{ ?g <{retr}> ?r }}
+                           FILTER(?v <= {n} && (!BOUND(?r) || ?r > {n})) }}
+               GRAPH ?g {{ ?i a <{issue}> ; <{title}> ?t . OPTIONAL {{ ?i <{asg}> ?a }} }}
+             }}",
+            m = meta()?,
+            layer = ont("layer")?.as_str(),
+            conf = ont("Confirmed")?.as_str(),
+            intro = ont("introducedIn")?.as_str(),
+            retr = ont("retractedIn")?.as_str(),
+            issue = ont("Issue")?.as_str(),
+            title = ont("title")?.as_str(),
+            asg = ont("assignee")?.as_str(),
+        );
+        let ids = self.identity_map()?;
+        let canon = |t: &Term| -> Option<String> {
+            match t {
+                Term::NamedNode(n) => Some(
+                    ids.get(n.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| n.as_str().to_owned()),
+                ),
+                _ => None,
+            }
+        };
+        let no_record = ont("NoRecord")?.as_str().to_owned();
+        let mut rows: Vec<IssueRow> = Vec::new();
+        for r in self.select(&q)? {
+            let (Some(i), Some(Term::Literal(t))) = (&r[0], &r[1]) else {
+                continue;
+            };
+            let Some(issue) = canon(i) else { continue };
+            let assignee = r[2].as_ref().and_then(canon).filter(|a| *a != no_record);
+            rows.push(IssueRow {
+                issue,
+                title: t.value().to_owned(),
+                assignee,
+            });
+        }
+        rows.sort_by(|a, b| a.issue.cmp(&b.issue).then(a.title.cmp(&b.title)));
+        rows.dedup();
+        Ok(rows)
+    }
+
+    /// 確定層だけを N-Quads に書き出す。
+    pub fn export_confirmed_nquads(&self) -> Result<Vec<u8>, Error> {
+        let q = format!(
+            "SELECT ?g WHERE {{ GRAPH {} {{ ?g <{}> <{}> }} }}",
+            meta()?,
+            ont("layer")?.as_str(),
+            ont("Confirmed")?.as_str()
+        );
+        let tmp = Store::new().map_err(st)?;
+        for r in self.select(&q)? {
+            let Some(Term::NamedNode(g)) = &r[0] else {
+                continue;
+            };
+            let gn = GraphName::NamedNode(g.clone());
+            for quad in self
+                .store
+                .quads_for_pattern(None, None, None, Some((&gn).into()))
+            {
+                tmp.insert(&quad.map_err(st)?).map_err(st)?;
+            }
+        }
+        let mut out = Vec::new();
+        tmp.dump_to_writer(RdfFormat::NQuads, &mut out)
+            .map_err(st)?;
+        Ok(out)
+    }
+
+    /// 速さの測定用。確定層に、およそ `individuals × 4` 件の事実を一括で入れる（版 1）。
+    /// 個体の 1% は課題（担当者つき）。1,000 個体ごとに 1 グラフ。
+    pub fn load_bulk_confirmed(&self, individuals: usize) -> Result<(), Error> {
+        let (v, ty, name, note) = (
+            Literal::new_typed_literal("1", xsd::INTEGER),
+            ont("Issue")?,
+            ont("title")?,
+            ont("note")?,
+        );
+        let (person, asg, rel) = (ont("Person")?, ont("assignee")?, ont("related")?);
+        let mut quads: Vec<Quad> = Vec::with_capacity(individuals * 4 + 1000);
+        let m = meta()?;
+        self.put_meta_type(&iri(&format!("{G}change/1"))?, "Change")?;
+        self.put_meta(&iri(&format!("{G}change/1"))?, "version", v.clone())?;
+        let mut cur: Option<(usize, NamedNode)> = None;
+        for i in 0..individuals {
+            let gi = i / 1000;
+            if cur.as_ref().map(|c| c.0) != Some(gi) {
+                let g = iri(&format!("{G}confirmed/bulk{gi}"))?;
+                for (p, o) in [
+                    ("layer", Term::from(ont("Confirmed")?)),
+                    ("introducedIn", v.clone().into()),
+                ] {
+                    quads.push(Quad::new(
+                        g.clone(),
+                        ont(p)?,
+                        o,
+                        GraphName::NamedNode(m.clone()),
+                    ));
+                }
+                cur = Some((gi, g));
+            }
+            let Some((_, g)) = &cur else { continue };
+            let gn = GraphName::NamedNode(g.clone());
+            let s = iri(&format!("https://ontologic.example/ex#n{i}"))?;
+            let is_issue = i % 100 == 0;
+            let class = if is_issue { ty.clone() } else { person.clone() };
+            quads.push(Quad::new(s.clone(), rdf::TYPE, class, gn.clone()));
+            quads.push(Quad::new(
+                s.clone(),
+                name.clone(),
+                Literal::new_simple_literal(format!("項目 {i}")),
+                gn.clone(),
+            ));
+            quads.push(Quad::new(
+                s.clone(),
+                note.clone(),
+                Literal::new_simple_literal(format!("メモ {i}")),
+                gn.clone(),
+            ));
+            let other = iri(&format!(
+                "https://ontologic.example/ex#n{}",
+                (i + 1) % individuals
+            ))?;
+            let p = if is_issue { asg.clone() } else { rel.clone() };
+            quads.push(Quad::new(s, p, other, gn));
+        }
+        self.store.bulk_loader().load_quads(quads).map_err(st)
     }
 
     // ---- 接続（名寄せ） ----
