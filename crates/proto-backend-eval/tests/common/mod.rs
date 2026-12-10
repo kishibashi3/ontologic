@@ -107,3 +107,46 @@ pub fn count_confirmed_facts(p: &Proto) -> String {
     );
     p.select(&q).unwrap()[0][0].as_ref().unwrap().to_string()
 }
+
+/// 提案グラフから確定先のグラフを引く（確定先グラフの `confirmedFrom`）
+pub fn confirmed_of(p: &Proto, from: &oxigraph::model::NamedNode) -> oxigraph::model::NamedNode {
+    let q = format!(
+        "SELECT ?to WHERE {{ GRAPH <{}meta> {{ ?to <{}> {from} }} }}",
+        proto_backend_eval::G,
+        ont("confirmedFrom")
+    );
+    match p.select(&q).unwrap()[0][0].clone().unwrap() {
+        oxigraph::model::Term::NamedNode(n) => n,
+        t => panic!("{t}"),
+    }
+}
+
+pub fn count_facts_in(p: &Proto, g: &oxigraph::model::NamedNode) -> u64 {
+    let q = format!("SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH {g} {{ ?s ?p ?o }} }}");
+    match p.select(&q).unwrap()[0][0].clone().unwrap() {
+        oxigraph::model::Term::Literal(l) => l.value().parse().unwrap(),
+        t => panic!("{t}"),
+    }
+}
+
+pub fn one_fact(
+    p: &Proto,
+    rec: &str,
+    loc: &str,
+    by: &str,
+    tag: &str,
+) -> oxigraph::model::NamedNode {
+    p.propose(
+        &Source {
+            record: rec,
+            location: loc,
+        },
+        by,
+        &[Fact {
+            s: &ex(tag),
+            p: &ont("title"),
+            o: Obj::Lit(tag),
+        }],
+    )
+    .unwrap()
+}

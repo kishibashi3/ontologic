@@ -26,11 +26,10 @@ fn approval_moves_facts_and_advances_version() {
         "\"10\"^^<http://www.w3.org/2001/XMLSchema#integer>"
     );
     // 提案層のグラフは空になり、二重には確定できない
+    assert_eq!(count_facts_in(&p, &gs[0]), 0);
     assert_eq!(p.confirm(&gs, &ex("bob")), Err(Error::NotFound));
     // 同じ主体の取り下げは拒む。別の主体なら版が進む
-    let g2 =
-        oxigraph::model::NamedNode::new(gs[0].as_str().replacen("/proposal/", "/confirmed/", 1))
-            .unwrap();
+    let g2 = confirmed_of(&p, &gs[0]);
     assert_eq!(
         p.retract(&g2, &ex("bob"), &ex("bob")),
         Err(Error::SelfApproval)

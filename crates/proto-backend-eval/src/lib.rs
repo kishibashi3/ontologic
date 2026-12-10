@@ -22,6 +22,12 @@ pub enum Error {
     OpenConflict,
     /// 対象が無い、または状態が合わない
     NotFound,
+    /// 空の入力（確定するグラフが 1 つも無い）
+    Empty,
+    /// 同じ個体どうしの接続
+    SelfLink,
+    /// 同じ名前のグラフが既にある（提案のグラフは、既存のグラフに足さない）
+    Exists,
     Store(String),
 }
 
@@ -86,19 +92,18 @@ impl Default for Proto {
 }
 
 impl Proto {
-    /// 試作の入口。構築の失敗は試作では致命なので、メモリ内ストアの失敗は `Store` の中身を返さず空で起こさない。
+    /// 試作の入口。メモリ内ストアの生成に失敗したら `Error::Store` を返す。
     pub fn try_new() -> Result<Self, Error> {
-        let p = Proto {
+        // `ont:NoRecord` は記録ではなく、目的語に置く値（設計書 §2.2）。記録としては登録しない。
+        Ok(Proto {
             store: Store::new().map_err(st)?,
             seq: AtomicU64::new(0),
-        };
-        // 「記録なし」を、明示の記録として最初から登録する
-        p.add_record(&format!("{ONT}NoRecord"))?;
-        Ok(p)
+        })
     }
 
+    /// 試作と試験の補助。メモリ内ストアの生成は失敗しない（失敗するのは永続化のときだけ）ので、
+    /// 失敗したら `panic!` する。失敗を扱いたいときは `try_new` を使う。
     pub fn new() -> Self {
-        // メモリ内ストアの生成は失敗しない（失敗するのは永続化のときだけ）。
         match Self::try_new() {
             Ok(p) => p,
             Err(e) => panic!("メモリ内ストアの生成に失敗: {e:?}"),
@@ -152,6 +157,48 @@ impl Proto {
         }
     }
 
+    /// 管理グラフの `<s> ont:<p> ?o` の値をすべて読む
+    fn get_meta_all(&self, s: &NamedNode, p: &str) -> Result<Vec<Term>, Error> {
+        let pn = ont(p)?;
+        let m = GraphName::NamedNode(meta()?);
+        let sub: NamedOrBlankNode = s.clone().into();
+        self.store
+            .quads_for_pattern(
+                Some((&sub).into()),
+                Some((&pn).into()),
+                None,
+                Some((&m).into()),
+            )
+            .map(|q| q.map(|q| q.object).map_err(st))
+            .collect()
+    }
+
+    /// `s` が `class` の型で、状態が `states` のどれかのときだけ true
+    fn is_in(&self, s: &NamedNode, class: &str, states: &[&str]) -> Result<bool, Error> {
+        let typed = Quad::new(
+            s.clone(),
+            rdf::TYPE,
+            ont(class)?,
+            GraphName::NamedNode(meta()?),
+        );
+        if !self.store.contains(&typed).map_err(st)? {
+            return Ok(false);
+        }
+        for state in states {
+            if self.has_meta(s, "status", &ont(state)?)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 提案者（複数あり得る）の誰かが `who` なら true
+    fn proposed_by_any(&self, s: &NamedNode, who: &NamedNode) -> Result<bool, Error> {
+        Ok(self
+            .get_meta_all(s, "proposedBy")?
+            .contains(&Term::NamedNode(who.clone())))
+    }
+
     fn has_meta(&self, s: &NamedNode, p: &str, o: &NamedNode) -> Result<bool, Error> {
         Ok(self.get_meta(s, p)? == Some(Term::NamedNode(o.clone())))
     }
@@ -194,6 +241,9 @@ impl Proto {
     // ---- 提案 ----
 
     pub fn add_record(&self, record: &str) -> Result<(), Error> {
+        if record == format!("{ONT}NoRecord") {
+            return Err(Error::NoSource);
+        }
         let q = Quad::new(
             iri(record)?,
             rdf::TYPE,
@@ -218,23 +268,29 @@ impl Proto {
         if !self.store.contains(&is_rec).map_err(st)? {
             return Err(Error::NoSource);
         }
+        let by = iri(by)?;
         let g = iri(&format!(
-            "{G}proposal/{}@{}",
+            "{G}proposal/{}@{}/{}",
             local(src.record),
-            local(src.location)
+            local(src.location),
+            self.next()
         ))?;
+        // 提案ごとに一意の名前。既存のグラフには足さない
+        if !self.get_meta_all(&g, "layer")?.is_empty() {
+            return Err(Error::Exists);
+        }
+        // 何かを書く前に、全事実を検証する
+        let gn = GraphName::NamedNode(g.clone());
+        let quads = facts
+            .iter()
+            .map(|f| Ok(Quad::new(iri(f.s)?, iri(f.p)?, o_of(&f.o)?, gn.clone())))
+            .collect::<Result<Vec<_>, Error>>()?;
         self.put_meta(&g, "layer", ont("Proposal")?)?;
         self.put_meta(&g, "record", rec)?;
         self.put_meta(&g, "location", Literal::new_simple_literal(src.location))?;
-        self.put_meta(&g, "proposedBy", iri(by)?)?;
-        for f in facts {
-            let q = Quad::new(
-                iri(f.s)?,
-                iri(f.p)?,
-                o_of(&f.o)?,
-                GraphName::NamedNode(g.clone()),
-            );
-            self.store.insert(&q).map_err(st)?;
+        self.put_meta(&g, "proposedBy", by)?;
+        for q in &quads {
+            self.store.insert(q).map_err(st)?;
         }
         Ok(g)
     }
@@ -265,6 +321,15 @@ impl Proto {
             Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
         )?;
         self.put_meta(&c, "approvedBy", self.actor(approver)?)?;
+        // 確定の時刻（Unix 秒）。試作では日時の書式を持たない
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.put_meta(
+            &c,
+            "at",
+            Literal::new_typed_literal(at.to_string(), xsd::INTEGER),
+        )?;
         Ok((c, v))
     }
 
@@ -272,25 +337,52 @@ impl Proto {
     /// 移したら版が 1 つ進む。返り値は新しい版。
     pub fn confirm(&self, graphs: &[NamedNode], approver: &str) -> Result<u64, Error> {
         let appr = iri(approver)?;
+        // 同じグラフの重複は 1 つにする
+        let mut gs: Vec<&NamedNode> = Vec::new();
         for g in graphs {
+            if !gs.contains(&g) {
+                gs.push(g);
+            }
+        }
+        if gs.is_empty() {
+            return Err(Error::Empty);
+        }
+        // 何かを書く前に、全部を検査する（途中で失敗して版だけ進むことを防ぐ）
+        for g in &gs {
             if !self.has_meta(g, "layer", &ont("Proposal")?)? {
                 return Err(Error::NotFound);
             }
-            if self.get_meta(g, "proposedBy")? == Some(Term::NamedNode(appr.clone())) {
+            let proposers = self.get_meta_all(g, "proposedBy")?;
+            if proposers.is_empty() {
+                return Err(Error::NotFound);
+            }
+            if proposers.contains(&Term::NamedNode(appr.clone())) {
                 return Err(Error::SelfApproval);
             }
         }
         let (change, v) = self.new_change(approver)?;
-        for g in graphs {
-            let g2 = iri(&g.as_str().replacen("/proposal/", "/confirmed/", 1))?;
-            let proposer = self.get_meta(g, "proposedBy")?.ok_or(Error::NotFound)?;
+        for g in gs {
+            let proposers = self.get_meta_all(g, "proposedBy")?;
+            let rec = self.get_meta(g, "record")?;
+            let loc = self.get_meta(g, "location")?;
+            // 確定のたびに新しいグラフを作る: {G}confirmed/{記録}@{位置}/{Change の版}
+            let mut g2 = iri(&format!(
+                "{G}confirmed/{}@{}/{v}",
+                rec.as_ref().map_or_else(String::new, local_of),
+                loc.as_ref().map_or_else(String::new, local_of),
+            ))?;
+            let mut n = 1;
+            while !self.get_meta_all(&g2, "layer")?.is_empty() {
+                g2 = iri(&format!("{}-{n}", g2.as_str()))?;
+                n += 1;
+            }
             // 事実を移す（挿入と削除を 1 つの更新で）
             self.update(&format!(
                 "DELETE {{ GRAPH {g} {{ ?s ?p ?o }} }} INSERT {{ GRAPH {g2} {{ ?s ?p ?o }} }} WHERE {{ GRAPH {g} {{ ?s ?p ?o }} }}"
             ))?;
             // グラフの素性を引き継ぐ
-            for k in ["record", "location"] {
-                if let Some(t) = self.get_meta(g, k)? {
+            for (k, t) in [("record", rec), ("location", loc)] {
+                if let Some(t) = t {
                     self.put_meta(&g2, k, t)?;
                 }
             }
@@ -300,20 +392,23 @@ impl Proto {
                 "introducedIn",
                 Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
             )?;
-            self.put_meta(&g2, "proposedBy", proposer.clone())?;
             self.put_meta(&g2, "approvedBy", appr.clone())?;
-            self.update(&format!(
-                "DELETE WHERE {{ GRAPH {} {{ {g} ?p ?o }} }}",
-                meta()?
-            ))?;
+            self.put_meta(&g2, "confirmedFrom", g.clone())?;
+            for pr in proposers {
+                self.put_meta(&g2, "proposedBy", pr.clone())?;
+                self.put_meta(&change, "proposedBy", pr)?;
+            }
+            // 提案グラフの素性は消さない（どこから来たかを辿れるように）。層だけ「移した」に変える
+            self.set_meta(g, "layer", ont("Moved")?)?;
+            self.put_meta(&change, "from", g.clone())?;
             self.put_meta(&change, "to", g2)?;
-            self.put_meta(&change, "proposedBy", proposer)?;
         }
         Ok(v)
     }
 
     /// 確定層のグラフを取り下げる（消さず、外れた版を記録する）。版が 1 つ進む。
     pub fn retract(&self, graph: &NamedNode, proposer: &str, approver: &str) -> Result<u64, Error> {
+        let (proposer, approver) = (iri(proposer)?, iri(approver)?);
         if proposer == approver {
             return Err(Error::SelfApproval);
         }
@@ -322,8 +417,8 @@ impl Proto {
         {
             return Err(Error::NotFound);
         }
-        let (change, v) = self.new_change(approver)?;
-        self.put_meta(&change, "proposedBy", self.actor(proposer)?)?;
+        let (change, v) = self.new_change(approver.as_str())?;
+        self.put_meta(&change, "proposedBy", proposer)?;
         self.put_meta(&change, "retracts", graph.clone())?;
         self.put_meta(
             graph,
@@ -350,6 +445,9 @@ impl Proto {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
+        if a == b {
+            return Err(Error::SelfLink);
+        }
         let l = iri(&format!("{G}link/{}", self.next()))?;
         self.put_meta_type(&l, "IdentityLink")?;
         self.put_meta(&l, "a", iri(a)?)?;
@@ -360,28 +458,47 @@ impl Proto {
         Ok(l)
     }
 
-    /// 接続を確定する。提案者と同じ主体は承認できない。未解決の衝突が対象にあれば確定しない。
-    pub fn link_confirm(&self, link: &NamedNode, approver: &str) -> Result<(), Error> {
-        if self.get_meta(link, "proposedBy")? == Some(Term::NamedNode(iri(approver)?)) {
-            return Err(Error::SelfApproval);
-        }
-        if self.has_meta(link, "status", &ont("Revoked")?)? {
+    /// 接続を確定する。接続で、`Proposed` のものだけが対象（それ以外は `NotFound`）。
+    /// 提案者と同じ主体は承認できない。未解決の衝突が対象にあれば確定しない。
+    /// 確定は設計書 §2.4 の Change を通り、版が 1 つ進む。返り値は新しい版。
+    pub fn link_confirm(&self, link: &NamedNode, approver: &str) -> Result<u64, Error> {
+        let appr = iri(approver)?;
+        if !self.is_in(link, "IdentityLink", &["Proposed"])? {
             return Err(Error::NotFound);
+        }
+        if self.proposed_by_any(link, &appr)? {
+            return Err(Error::SelfApproval);
         }
         if self.has_open_conflict(link)? {
             return Err(Error::OpenConflict);
         }
+        let (change, v) = self.new_change(approver)?;
+        for pr in self.get_meta_all(link, "proposedBy")? {
+            self.put_meta(&change, "proposedBy", pr)?;
+        }
+        self.put_meta(&change, "confirms", link.clone())?;
         self.set_meta(link, "status", ont("Confirmed")?)?;
-        self.put_meta(link, "decidedBy", self.actor(approver)?)
+        self.put_meta(link, "decidedBy", appr)?;
+        self.put_meta(
+            link,
+            "confirmedIn",
+            Literal::new_typed_literal(v.to_string(), xsd::INTEGER),
+        )?;
+        Ok(v)
     }
 
-    /// 接続を取り消す。消さず、状態を `Revoked` にして、取り消しの根拠と主体を足す。
+    /// 接続を取り消す。`Proposed` か `Confirmed` の接続だけが対象。消さず、状態を `Revoked` にして、
+    /// 取り消しの根拠と主体を足す。
     pub fn link_revoke(&self, link: &NamedNode, by: &str, basis: &str) -> Result<(), Error> {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
+        let by = self.actor(by)?;
+        if !self.is_in(link, "IdentityLink", &["Proposed", "Confirmed"])? {
+            return Err(Error::NotFound);
+        }
         self.set_meta(link, "status", ont("Revoked")?)?;
-        self.put_meta(link, "revokedBy", self.actor(by)?)?;
+        self.put_meta(link, "revokedBy", by)?;
         self.put_meta(link, "revokeBasis", Literal::new_simple_literal(basis))
     }
 
@@ -395,6 +512,9 @@ impl Proto {
         candidates: &[&str],
         basis: &str,
     ) -> Result<NamedNode, Error> {
+        if basis.is_empty() {
+            return Err(Error::NoSource);
+        }
         let c = iri(&format!("{G}conflict/{}", self.next()))?;
         self.put_meta_type(&c, "Conflict")?;
         self.put_meta(&c, "target", target.clone())?;
@@ -411,8 +531,12 @@ impl Proto {
         if basis.is_empty() {
             return Err(Error::NoSource);
         }
+        let by = self.actor(by)?;
+        if !self.is_in(c, "Conflict", &["Open"])? {
+            return Err(Error::NotFound);
+        }
         self.set_meta(c, "status", ont("Resolved")?)?;
-        self.put_meta(c, "resolvedBy", self.actor(by)?)?;
+        self.put_meta(c, "resolvedBy", by)?;
         self.put_meta(c, "resolutionBasis", Literal::new_simple_literal(basis))
     }
 
@@ -463,6 +587,15 @@ impl Proto {
             .into_iter()
             .map(|k| (k.clone(), find(&mut parent, &k)))
             .collect())
+    }
+}
+
+/// メタに入っている IRI 項から `local()` を取る
+fn local_of(t: &Term) -> String {
+    match t {
+        Term::NamedNode(n) => local(n.as_str()),
+        Term::Literal(l) => local(l.value()),
+        _ => String::new(),
     }
 }
 

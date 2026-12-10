@@ -64,7 +64,7 @@ fn fact_without_source_is_rejected() {
         Err(Error::NoSource)
     );
     // 何も入っていない
-    assert_eq!(p.store().len().unwrap(), 2 /* NoRecord と r の型 */);
+    assert_eq!(p.store().len().unwrap(), 1 /* r の型だけ */);
 }
 
 #[test]
