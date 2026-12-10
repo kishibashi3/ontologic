@@ -8,12 +8,12 @@
 
 | 項目 | 内容 | 出典 |
 |---|---|---|
-| Oxigraph | crate `oxigraph` 0.5.14。`Store::new()` でメモリ内、`Store::open(path)` で永続。`insert` / `quads_for_pattern` / `query`（SPARQL）/ `update`（SPARQL Update）/ `start_transaction` / `dump_to_writer`（Turtle・N-Quads 等）を持つ | crates.io の `cargo search`、取得した crate のソース `src/store.rs` |
-| Oxigraph の既定機能 | 既定で `rocksdb` が有効（C++ のビルドが入る）。メモリ内だけなら `default-features = false` で足りる。単一バイナリの基準（§4）で永続化の方式ごとに評価する | `oxigraph-0.5.14/Cargo.toml` の `[features]` |
+| Oxigraph | crate `oxigraph` 0.5.14。`Store::new()` でメモリ内、`Store::open(path)` で永続。`insert` / `quads_for_pattern` / `query`（SPARQL）/ `update`（SPARQL Update）/ `start_transaction` を持つ。書き出しは、データセットの形式（N-Quads・TriG・JSON-LD）が `dump_to_writer`、Turtle はグラフ単位の `dump_graph_to_writer` である（`store.rs:822-850`。Turtle を `dump_to_writer` に渡すと `SerializerError::DatasetFormatExpected`） | crates.io の `cargo search`、取得した crate のソース `src/store.rs` |
+| Oxigraph の既定機能 | 既定で `rocksdb` が有効（C++ のビルドが入る）。`default-features = false` ではメモリ内だけになる（`Store::open` は `rocksdb` 機能に限る。`store.rs:180`）。Oxigraph の永続化は RocksDB だけなので、評価の別は「メモリ内」と「RocksDB」とする。workspace の member に足すと既定の機能のままでは CI 全体に C++ のビルドが入るため、`rocksdb` は試作 crate の任意の機能にする案を #3 で確かめる。単一バイナリの基準（依存の追加と大きさ、§4）で別ごとに評価する | `oxigraph-0.5.14/Cargo.toml` の `[features]` |
 | SQLite | crate `rusqlite` 0.43。`bundled` 機能で SQLite を同梱できる | crates.io の `cargo search`、`cargo add` の機能一覧 |
 | Rust の作業場 | `crates/ontologic-core`・`crates/ontologic-cli`。lint は `Cargo.toml` の `[workspace.lints]`（`unwrap_used` 等を deny） | main の `Cargo.toml`（#34） |
 
-Oxigraph の細かい API（`QuadRef` の組み方、`SparqlEvaluator` 周り）は、#3 で書きながら確かめ、報告に書く。
+M-B で三つ組を項として扱うには `rdf-12` 機能（RDF 1.2）が要り、`<< s p o >>` は RDF 1.2 では reifier の構文で RDF-star と意味が違う（`oxigraph-0.5.14/Cargo.toml`）。M-B は既定の範囲外なので、ここでは確かめない。Oxigraph の細かい API（`QuadRef` の組み方、`SparqlEvaluator` 周り）は、#3 で書きながら確かめ、報告に書く。
 
 ## 2. 写し方（試作で確かめる仮説）
 
@@ -21,10 +21,11 @@ Oxigraph の細かい API（`QuadRef` の組み方、`SparqlEvaluator` 周り）
 
 ### 2.1 事実・出典・層: 「層×出典」のグラフ
 
-- **本線（M-A）**: 事実は、名前つきグラフ `g:{層}/{出典}` の中の三つ組で持つ。層は `proposal`（提案）か `confirmed`（確定）。出典は、グラフ名の `{出典}` の部分が指す記録（`ont:Record`）である
-- グラフの素性は、管理グラフ `g:meta` に書く: `g:proposal/r1 ont:layer ont:Proposal ; ont:record ex:r1 ; ont:location "p.3"`。層の判定は、グラフ名の文字列でなく `g:meta` の述語で行う
-- 確定は、提案層のグラフから確定層のグラフへ事実を移す操作（SPARQL Update で挿入と削除を 1 つの更新にする）。移す事実と、確定の主体・日時・版は §2.4 の Change に残す
-- 出典なしの事実は入れられない: 事実を入れる API は、記録（`ont:Record`）と位置を引数に必須とする。型で防ぐ
+- **本線（M-A）**: 事実は、名前つきグラフの中の三つ組で持つ。**1 グラフ = 層 × 記録 × 位置 × 確定（Change）**とし、グラフ名は `g:{層}/{記録}/{位置}`（確定層は末尾に Change の識別子を足す）とする。層は `proposal`（提案）か `confirmed`（確定）。確定のたびに新しいグラフを作り、既存のグラフには足さない。これで、位置と版は事実ごとに区別でき、1 つの事実だけを取り消すこともできる
+- 層を状態の述語で持つ案（事実ごとの `ont:layer`）は、本線にしない。三つ組に述語を足すには事実を項として扱う必要があり（M-B と同じ道）、グラフを分ける方が SPARQL の `GRAPH` で層と出典を直接絞れるため。#3 の報告で比べられるよう、選ばなかった理由として残す
+- グラフの素性は、管理グラフ `g:meta` に書く: `g:proposal/r1/p3 ont:layer ont:Proposal ; ont:record ex:r1 ; ont:location "p.3"`。層の判定は、グラフ名の文字列でなく `g:meta` の述語で行う
+- 確定は、提案層のグラフから、新しい確定層のグラフへ事実を移す操作（SPARQL Update で挿入と削除を 1 つの更新にする）。確定の主体・日時・版と、移した先のグラフは §2.4 の Change に残す。移した事実は、そのグラフの中身から読める
+- 出典なしの事実は入れられない: 事実を入れる API は、記録（`ont:Record`）と位置を引数に必須とする（グラフ名の記録・位置と一致する）。型で防ぐ
 - **別案（M-B）**: 事実ごとに RDF-star の注釈（`<< s p o >> ont:source r1 ; ont:layer ont:Proposal`）で持つ。M-A で「同じ事実が複数の出典に支えられる」「層ごとの取り扱い」が書きにくいと分かったときだけ試す。試作の既定範囲には入れない
 
 ### 2.2 「記録なし」
@@ -36,28 +37,28 @@ Oxigraph の細かい API（`QuadRef` の組み方、`SparqlEvaluator` 周り）
 
 - 版は管理グラフの `ont:Version`（連番）。確定（§2.4）のたびに 1 つ進む
 - 型の定義（クラスとプロパティ）も事実として確定層に入れ、出典と版を持つ。型の変更は、事実の追加と取り消し（`ont:retractedIn`）で表し、上書きしない
-- 事実が入った版は、グラフの `ont:introducedIn`、外れた版は `ont:retractedIn`（`g:meta`）。「版 N の断面」は、`introducedIn ≤ N < retractedIn` のグラフだけを読む
+- 事実が入った版は確定層のグラフの `ont:introducedIn`、外れた版は `ont:retractedIn`（`g:meta`）。確定のたびに新しいグラフを作る（§2.1）ので、版は事実の集まりごとに決まる。1 つの事実の取り消しは、その事実を持つグラフの `retractedIn` を付け、残す事実を新しいグラフに写して確定する。「版 N の断面」は、`introducedIn ≤ N < retractedIn` のグラフだけを読む
 
 ### 2.4 提案者と承認者（Change）
 
-- 確定は `ont:Change` を 1 つ作る: `ont:proposedBy`・`ont:approvedBy`・`ont:at`・`ont:version`・対象のグラフ
-- `proposedBy` と `approvedBy` が同じ主体の Change は、ライブラリが拒む（根の `CLAUDE.md` 第 2 項）
+- 確定は `ont:Change` を 1 つ作る: `ont:proposedBy`・`ont:approvedBy`・`ont:at`・`ont:version`・対象のグラフ（移す元と移した先）。移した事実は、移した先のグラフから読む
+- `proposedBy` と `approvedBy` が同じ主体の Change は、ライブラリが拒む（構想書 §8「語彙の変更は、提案者と承認者を分けられる形にする」）
 
 ### 2.5 同一性（名寄せ）
 
-- `owl:sameAs` は使わない。同一性の主張は `g:meta` の `ont:IdentityLink`: `ont:a`・`ont:b`・`ont:basis`（根拠の記録と位置、または説明）・`ont:status`（`proposed` / `confirmed` / `revoked`）・`ont:decidedBy`
-- 取り消しは、link を `revoked` にし、取り消しの根拠と主体を足す（消さない）
-- 個体は統合しない。断面は、`confirmed` で `revoked` でない link を、**描画時の SPARQL（プロパティパスまたは同値の集約）で**つないで読む。名前が同じだけの 2 個体は、link が無い限り別の個体のまま
+- `owl:sameAs` は使わない。同一性の主張は `g:meta` の `ont:IdentityLink`（接続）: `ont:a`・`ont:b`・`ont:basis`（根拠の記録と位置、または説明）・`ont:status`（`proposed` / `confirmed` / `revoked`）・`ont:proposedBy`・`ont:decidedBy`。接続の確定も §2.4 の Change を通り、提案者と承認者が同じなら拒む
+- 取り消しは、接続を `revoked` にし、取り消しの根拠と主体を足す（消さない）
+- 個体は統合しない。断面は、`confirmed` で `revoked` でない接続を、**描画時の SPARQL（プロパティパスまたは同値の集約）で**つないで読む。名前が同じだけの 2 個体は、接続が無い限り別の個体のまま
 
 ### 2.6 衝突
 
 - `g:meta` の `ont:Conflict`: `ont:target`（対象）・`ont:kind`（種別。同一性の衝突、型の不適合、出典の矛盾など）・`ont:candidate`（候補、複数）・`ont:basis`（根拠）・`ont:status`（`open` / `resolved`）・`ont:resolvedBy`・`ont:resolutionBasis`
-- 同一性の衝突は、自動で link を確定しない。`open` の Conflict が残る限り、その対象の link は `proposed` のまま
+- 同一性の衝突は、自動で接続を確定しない。`open` の Conflict が残る限り、その対象の接続は `proposed` のまま
 
 ## 3. 比べる相手: 自前の SQLite（クアッド表）
 
 - 表 `quad(s, p, o, g)`（テキスト、索引は SPOG・POSG・GSPO の 3 つ）と、管理用の表を、§2 と同じ写し方で作る。SPARQL の代わりに、試作側の関数（Rust）で同じ 4 段を実装する
-- 書く範囲は、**Oxigraph 側の 4 段（§5）が通った後**、同じテストの関数を共通の trait に通して SQLite 側にも通す。trait は試作の crate の中だけに置き、本体の API にはしない
+- 書く範囲は、**Oxigraph 側の 4 段（提案・接続・確定・断面、§5）が通った後**、同じテストの関数を共通の trait に通して SQLite 側にも通す。trait は試作の crate の中だけに置き、本体の API にはしない
 - 件数が出ない場合（時間切れなど）は、SQLite 側を「未実施」と報告に書く。実測せずに優劣を書かない
 
 ## 4. 評価基準
@@ -65,24 +66,24 @@ Oxigraph の細かい API（`QuadRef` の組み方、`SparqlEvaluator` 周り）
 | 基準 | 見方 | 目安 |
 |---|---|---|
 | 意味論が素直に書けるか | §2 の各項を実装して、書きにくかった箇所を一覧にする（原因が RDF の作法か、ライブラリの API か） | 一覧が報告に載る。「書けなかった」項目の数 |
-| 断面のライブ生成の速さ | 確定層の個体のうち課題 1% を、名寄せ解決込みで一覧にする。件数ごとに、確定層の事実が 1 万・10 万・100 万のときの時間（中央値、5 回）を測る | 10 万件で 50 ms 以下、100 万件で 200 ms 以下（暫定。試作の実測で見直す） |
+| 断面のライブ生成の速さ | 確定層の個体（人・課題）のうち、課題の個体の 1%（件数は確定層の課題の個体数 × 0.01）を、名寄せ解決込みで一覧にする。確定層の事実が 1 万・10 万・100 万のときの時間（中央値、5 回）を測る。計測用のデータは、固定した乱数の種で合成する（個体・関係・記録の数を件数に比例させ、同名異物の組を一定の割合で含める。手順は #3 の報告に書く） | 10 万件で 50 ms 以下、100 万件で 200 ms 以下（暫定。試作の実測で見直す） |
 | 確定の速さ | 提案層の 1,000 事実を確定層へ移す時間 | 1 秒以下（暫定） |
 | 全文検索との組み合わせ | Tantivy 等に、確定層の文字列をどう渡すか（索引の更新の契機、版との関係）を、設計の記述で確かめる。試作で Tantivy は動かさない | 記述が報告に載る |
 | 単一バイナリへの埋め込み | メモリ内と永続化の別に、依存の追加が C/C++ のビルドを要するか、バイナリの大きさ | 数値を報告に載せる（目安なし） |
-| RDF の書き出し | 確定層を Turtle または N-Quads に書き出し、別の道具（Oxigraph 自身の読み込み）で読み戻せる | 読み戻した事実の数が一致する |
+| RDF の書き出し | 確定層を、データセットの形式（JSON-LD・N-Quads）で書き出し、別の道具（Oxigraph 自身の読み込み）で読み戻せる。Turtle はグラフ単位の書き出しで、出典（グラフ名）が落ちるため、グラフごとに書いて数を比べる | 読み戻した（グラフ名つき）事実の数が一致する。Turtle は、グラフごとの数の合計が一致する |
 
 ## 5. 試作の範囲
 
 - 置き場所: `crates/proto-backend-eval`（試作用。コアライブラリの API にはしない。workspace の member に足す）
-- 入力: 手で作った候補（LLM は使わない）。記録 2〜3 件、個体（人・課題）、関係、同名異物の組を 1 つ含める
-- テストは、次の 4 段ごとに、1 つ以上の `#[test]` を置く。段が通った順に報告する
+- 入力: 手で作った候補（LLM は使わない）。記録 2〜3 件、個体（人・課題）、関係、同名異物の組を 1 つ含める。速さの測定だけは §4 の合成データを使う
+- テストは、次の 4 段（提案・接続・確定・断面）ごとに、1 つ以上の `#[test]` を置く。段が通った順に報告する
 
 | 段 | 確かめること |
 |---|---|
 | 提案 | 候補が提案層に入る。出典なしは入らない。「記録なし」が書ける |
-| 接続 | 同名の 2 個体は、link が無ければ別の個体。link（根拠つき）を足すと断面で 1 つに読め、取り消すと戻る。`sameAs` は使わない |
+| 接続 | 同名の 2 個体は、接続が無ければ別の個体。接続（根拠つき）を足して `confirmed`（§2.4 の Change を通す）にすると断面で 1 つに読め、取り消すと戻る。`proposed` の接続は断面でつながない。`sameAs` は使わない |
 | 確定 | 提案者と承認者が同じなら拒む。承認で確定層に移り、版が 1 つ進む。同一性の衝突は自動で確定しない |
-| 断面 | 確定層から課題の一覧を描画時に生成する。版を指定すると、その版の断面になる。件数ごとの時間を測る（§4）。Turtle または N-Quads に書き出して読み戻せる |
+| 断面 | 確定層から課題の一覧を描画時に生成する。版を指定すると、その版の断面になる。件数ごとの時間を測る（§4）。JSON-LD・N-Quads に書き出して読み戻せる（Turtle はグラフごと、§4） |
 
 - 作らない: LLM による抽出、画面、既定バックエンドの決定、Tantivy の組み込み、分解（スプリット）、秘匿を表す断面定義
 
