@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
 use crate::Store;
@@ -139,6 +139,58 @@ impl RecordIndex {
             .await?;
 
         let tx = self.connection.transaction()?;
+        Self::write_record(&tx, &id, &origin, &parts)?;
+        tx.commit()?;
+        Ok(IndexedRecord { id, origin })
+    }
+
+    /// 保存済みの原文と出所から索引を作り直す。取り込みと同じリーダーを指定する。
+    /// 対応するリーダーが無い出所は索引に含めない。
+    ///
+    /// # Errors
+    /// バックエンドの読み取り、テキスト抽出、索引への書き込みに失敗した場合。
+    /// エラー時は既存の索引を保持する。
+    pub async fn rebuild<B: Backend>(
+        &mut self,
+        store: &Store<B>,
+        readers: &RecordReaders,
+    ) -> Result<(), ReaderError> {
+        // 出所を列挙する前に SQLite の書き込みを確保し、取り込みの索引更新と直列化する。
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut origins = store.backend().record_origins().await?;
+        origins.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then(a.1.cmp(&b.1)));
+        tx.execute_batch("DELETE FROM parts; DELETE FROM records;")?;
+        for group in origins.chunk_by(|a, b| a.0 == b.0) {
+            let id = &group[0].0;
+            let paths = group.iter().filter_map(|(_, origin)| {
+                readers
+                    .reader_for(Path::new(origin))
+                    .map(|reader| (origin, reader))
+            });
+            let mut paths = paths.peekable();
+            if paths.peek().is_none() {
+                continue;
+            }
+            let record = store.record(id).await?;
+            for (origin, reader) in paths {
+                let parts = reader
+                    .read(&record.body)
+                    .map_err(|error| format!("{origin}: {error}"))?;
+                Self::write_record(&tx, id, origin, &parts)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_record(
+        tx: &Transaction<'_>,
+        id: &RecordId,
+        origin: &str,
+        parts: &[RecordText],
+    ) -> rusqlite::Result<()> {
         tx.execute(
             "INSERT INTO records(id, origin) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![id.as_str(), origin],
@@ -149,15 +201,12 @@ impl RecordIndex {
             |row| row.get(0),
         )?;
         tx.execute("DELETE FROM parts WHERE record_key = ?1", [key])?;
-        {
-            let mut insert =
-                tx.prepare("INSERT INTO parts(record_key, location, body) VALUES (?1, ?2, ?3)")?;
-            for part in parts {
-                insert.execute(params![key, part.location.as_str(), part.text])?;
-            }
+        let mut insert =
+            tx.prepare("INSERT INTO parts(record_key, location, body) VALUES (?1, ?2, ?3)")?;
+        for part in parts {
+            insert.execute(params![key, part.location.as_str(), part.text])?;
         }
-        tx.commit()?;
-        Ok(IndexedRecord { id, origin })
+        Ok(())
     }
 
     /// # Errors

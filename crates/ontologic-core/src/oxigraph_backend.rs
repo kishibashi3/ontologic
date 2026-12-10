@@ -846,10 +846,19 @@ impl OxigraphBackend {
         // 記録の識別子は内容のハッシュ。同じ原文を二度入れても同じ識別子で、二重に持たない。
         let id = RecordId::new(rec.content_hash.clone()).map_err(st)?;
         let n = node("record", &hex(id.as_str().as_bytes()));
-        if self.exists(&n)? {
+        let mut b = Batch::default();
+        if let Some(origin) = self.get(&n, "origin")? {
+            if rec.origin != origin {
+                b.adds.push(Quad::new(
+                    n,
+                    pred("record-origin"),
+                    OxLiteral::new_simple_literal(rec.origin),
+                    GraphName::DefaultGraph,
+                ));
+                self.commit(b)?;
+            }
             return Ok(id);
         }
-        let mut b = Batch::default();
         Self::declare(&mut b, &n, "Record");
         self.set(&mut b, &n, "id", id.as_str())?;
         self.set(&mut b, &n, "body", hex(&rec.body))?;
@@ -875,6 +884,34 @@ impl OxigraphBackend {
             origin: field("origin")?.clone(),
             content_hash: field("hash")?.clone(),
         }))
+    }
+
+    fn record_origins_now(&self) -> BResult<Vec<(RecordId, String)>> {
+        let _guard = self.lock()?;
+        let mut origins = Vec::new();
+        let predicate = pred("record-origin");
+        for node in self.nodes_of("Record")? {
+            let field = |name: &str| {
+                self.get(&node, name)?
+                    .ok_or_else(|| BackendError::Storage(format!("記録に {name} が無い")))
+            };
+            let id = RecordId::new(field("id")?).map_err(st)?;
+            origins.push((id.clone(), field("origin")?));
+            for quad in self.store.quads_for_pattern(
+                Some((&node).into()),
+                Some(predicate.as_ref()),
+                None,
+                Some(GraphNameRef::DefaultGraph),
+            ) {
+                let OxTerm::Literal(origin) = quad.map_err(st)?.object else {
+                    return Err(BackendError::Storage(
+                        "記録の出所が文字列ではありません".into(),
+                    ));
+                };
+                origins.push((id.clone(), origin.value().to_owned()));
+            }
+        }
+        Ok(origins)
     }
 
     /// 提案のノードを作る書き込みを `b` に足す。`lock` を持っている間だけ呼ぶ。
@@ -1182,6 +1219,10 @@ impl Backend for OxigraphBackend {
 
     async fn record(&self, id: &RecordId) -> BResult<Option<Record>> {
         self.record_now(id)
+    }
+
+    async fn record_origins(&self) -> BResult<Vec<(RecordId, String)>> {
+        self.record_origins_now()
     }
 
     async fn put_proposal(&self, by: ActorId, cands: Vec<Candidate>) -> BResult<ProposalId> {

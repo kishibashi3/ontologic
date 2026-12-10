@@ -33,6 +33,17 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
                 failures.is_empty(),
             ))
         }
+        ("rebuild", []) => {
+            if !store_path.is_dir() {
+                return Err(
+                    format!("語彙ストアが見つかりません ({})", store_path.display()).into(),
+                );
+            }
+            let store = Store::open(store_path)?;
+            let mut index = RecordIndex::open(index_path)?;
+            index.rebuild(&store, &RecordReaders::default()).await?;
+            Ok((json!({"records": index.list()?.len()}), true))
+        }
         ("list", []) => {
             let index = existing_index(&index_path)?;
             let records: Vec<_> = index.list()?.iter().map(record_json).collect();
@@ -88,6 +99,7 @@ fn record_json(record: &IndexedRecord) -> Value {
 
 fn usage() -> &'static str {
     "ontologic record ingest <state-dir> <directory>\n\
+     ontologic record rebuild <state-dir>\n\
      ontologic record list <state-dir>\n\
      ontologic record search <state-dir> <text>\n\
      ontologic record source <state-dir> <id> <location>"
