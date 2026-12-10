@@ -81,7 +81,7 @@ struct Pdf;
 
 impl RecordReader for Pdf {
     fn read(&self, body: &[u8]) -> Result<Vec<RecordText>, ReaderError> {
-        // pdf-extract は未対応の PDF の内容によってパニックすることがある。
+        // 巻き戻し可能なパニックをエラーに変換する。スタックオーバーフローやメモリ枯渇によるプロセスの停止は防げない。
         std::panic::catch_unwind(|| read_pdf(body))
             .map_err(|_| "PDF のテキスト抽出に失敗しました")?
     }
@@ -129,5 +129,90 @@ impl RecordReader for Spreadsheet {
             }
         }
         Ok(parts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_reads_bom_and_crlf_with_line_positions() {
+        let parts = Text.read("\u{feff}first\r\nsecond\r\n".as_bytes()).unwrap();
+        assert_eq!(
+            parts,
+            [
+                RecordText {
+                    location: Location::new("L1").unwrap(),
+                    text: "first".to_owned(),
+                },
+                RecordText {
+                    location: Location::new("L2").unwrap(),
+                    text: "second".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn text_accepts_empty_input_and_rejects_invalid_utf8() {
+        assert!(Text.read(b"").unwrap().is_empty());
+        assert!(Text.read(&[0xff]).is_err());
+    }
+
+    #[test]
+    fn reader_lookup_ignores_ascii_case_and_supports_replacement() {
+        let mut readers = RecordReaders::default();
+        let path = Path::new("FOO.PDF");
+        assert!(
+            readers
+                .reader_for(path)
+                .unwrap()
+                .read(b"plain text")
+                .is_err()
+        );
+        assert!(readers.reader_for(Path::new("README")).is_none());
+        assert!(readers.reader_for(Path::new("record.unknown")).is_none());
+
+        readers.set("PdF", Text);
+        let parts = readers
+            .reader_for(path)
+            .unwrap()
+            .read(b"plain text")
+            .unwrap();
+        assert_eq!(parts[0].text, "plain text");
+    }
+
+    #[test]
+    fn spreadsheet_preserves_cell_positions_and_escapes_sheet_names() {
+        let fixture = include_bytes!("../tests/fixtures/record-offset.xlsx");
+        let parts = Spreadsheet.read(fixture).unwrap();
+        assert_eq!(
+            parts,
+            [
+                RecordText {
+                    location: Location::new("'O''Brien'!R3C4").unwrap(),
+                    text: "First".to_owned(),
+                },
+                RecordText {
+                    location: Location::new("'O''Brien'!R5C6").unwrap(),
+                    text: "Second".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn pdf_returns_text_with_page_position() {
+        let fixture = include_bytes!("../tests/fixtures/record-page.pdf");
+        let parts = Pdf.read(fixture).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].location, Location::new("p.1").unwrap());
+        assert_eq!(parts[0].text.trim(), "First page");
+    }
+
+    #[test]
+    fn pdf_rejects_invalid_bytes() {
+        assert!(Pdf.read(b"not a PDF").is_err());
     }
 }
