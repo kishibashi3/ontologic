@@ -1,0 +1,136 @@
+@prefix pm: <https://vocab.u-biosis.com/ontologic/pm#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://vocab.u-biosis.com/ontologic/pm>
+    dcterms:title "Ontologic プロジェクト管理語彙"@ja, "Ontologic project management vocabulary"@en ;
+    dcterms:license <https://spdx.org/licenses/MIT.html> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+pm:Person a rdfs:Class ;
+    rdfs:label "人"@ja, "Person"@en ;
+    rdfs:comment "会議への参加、決定への関与、宿題の担当などが記録される個人。"@ja,
+        "An individual whose participation in a meeting, involvement in a decision, or responsibility for an action item is recorded."@en .
+
+pm:Organization a rdfs:Class ;
+    rdfs:label "組織"@ja, "Organization"@en ;
+    rdfs:comment "人の所属先として案件の記録に現れる団体や部門。"@ja,
+        "A group or department recorded in the project as an affiliation of a person."@en .
+
+pm:Meeting a rdfs:Class ;
+    rdfs:label "会議"@ja, "Meeting"@en ;
+    rdfs:comment "参加者が案件について情報を共有し、議論や決定を行う場。"@ja,
+        "A gathering where participants share project information, discuss topics, or make decisions."@en .
+
+pm:Decision a rdfs:Class ;
+    rdfs:label "決定"@ja, "Decision"@en ;
+    rdfs:comment "案件の進め方や扱いについて、採用する方針や対応を決めた記録。"@ja,
+        "A record of an agreed course of action or disposition for a project matter."@en .
+
+pm:ActionItem a rdfs:Class ;
+    rdfs:label "宿題"@ja, "Action item"@en ;
+    rdfs:comment "会議や決定を受けて、後で実施する作業として記録された事項。"@ja,
+        "Work recorded for follow-up after a meeting or decision."@en .
+
+pm:Issue a rdfs:Class ;
+    rdfs:label "課題"@ja, "Issue"@en ;
+    rdfs:comment "案件で既に生じており、対応や判断を要する問題。"@ja,
+        "A problem already present in the project that calls for action or a decision."@en .
+
+pm:Risk a rdfs:Class ;
+    rdfs:label "リスク"@ja, "Risk"@en ;
+    rdfs:comment "今後の案件の進行や結果に影響し得る、発生が確定していない出来事。"@ja,
+        "An event that may still occur and could affect how the project proceeds or what it achieves."@en .
+
+pm:Deliverable a rdfs:Class ;
+    rdfs:label "成果物"@ja, "Deliverable"@en ;
+    rdfs:comment "案件の作業の結果として、提出や引き渡しの対象になるもの。"@ja,
+        "An output of project work that is intended for submission or handover."@en .
+
+pm:Document a rdfs:Class ;
+    rdfs:label "文書"@ja, "Document"@en ;
+    rdfs:comment "議事録や仕様書など、案件に関する情報を読み返せる形で記した資料。"@ja,
+        "Material that records project information for later reading, such as meeting minutes or a specification."@en .
+
+pm:ChangeRequest a rdfs:Class ;
+    rdfs:label "変更要求"@ja, "Change request"@en ;
+    rdfs:comment "既に合意した案件の内容や進め方の変更を求める提案。"@ja,
+        "A proposal to revise something already agreed about the project or how it is carried out."@en .
+
+# Properties
+
+pm:affiliatedWith a rdf:Property ;
+    rdfs:label "所属組織"@ja, "affiliated with"@en ;
+    rdfs:domain pm:Person ;
+    rdfs:range pm:Organization ;
+    rdfs:comment "人の所属先として記録された組織を示す。"@ja,
+        "Identifies an organization recorded as an affiliation of the person."@en .
+
+pm:hasParticipant a rdf:Property ;
+    rdfs:label "参加者"@ja, "has participant"@en ;
+    rdfs:domain pm:Meeting ;
+    rdfs:range pm:Person ;
+    rdfs:comment "会議に参加した人を示す。"@ja,
+        "Identifies a person who participated in the meeting."@en .
+
+pm:madeAt a rdf:Property ;
+    rdfs:label "決定した会議"@ja, "made at"@en ;
+    rdfs:domain pm:Decision ;
+    rdfs:range pm:Meeting ;
+    rdfs:comment "決定が行われた会議を示す。"@ja,
+        "Identifies the meeting at which the decision was made."@en .
+
+pm:decidedBy a rdf:Property ;
+    rdfs:label "決定者"@ja, "decided by"@en ;
+    rdfs:domain pm:Decision ;
+    rdfs:range pm:Person ;
+    rdfs:comment "決定を行った人を示す。"@ja,
+        "Identifies a person who made the decision."@en .
+
+pm:assignedTo a rdf:Property ;
+    rdfs:label "宿題の担当者"@ja, "assigned to"@en ;
+    rdfs:domain pm:ActionItem ;
+    rdfs:range pm:Person ;
+    rdfs:comment "宿題の担当として記録された人を示す。"@ja,
+        "Identifies a person recorded as responsible for the action item."@en .
+
+pm:followsDecision a rdf:Property ;
+    rdfs:label "宿題の根拠となる決定"@ja, "follows decision"@en ;
+    rdfs:domain pm:ActionItem ;
+    rdfs:range pm:Decision ;
+    rdfs:comment "宿題を実施する根拠となった決定を示す。"@ja,
+        "Identifies a decision that gave rise to the action item."@en .
+
+pm:addressesIssue a rdf:Property ;
+    rdfs:label "対応する課題"@ja, "addresses issue"@en ;
+    rdfs:domain pm:Decision ;
+    rdfs:range pm:Issue ;
+    rdfs:comment "決定で対応する課題を示す。"@ja,
+        "Identifies an issue addressed by the decision."@en .
+
+pm:threatensDeliverable a rdf:Property ;
+    rdfs:label "影響を受け得る成果物"@ja, "threatens deliverable"@en ;
+    rdfs:domain pm:Risk ;
+    rdfs:range pm:Deliverable ;
+    rdfs:comment "リスクが現実になった場合に不利益を受け得る成果物を示す。"@ja,
+        "Identifies a deliverable that could be adversely affected if the risk materializes."@en .
+
+pm:documentsDecision a rdf:Property ;
+    rdfs:label "記載された決定"@ja, "documents decision"@en ;
+    rdfs:domain pm:Document ;
+    rdfs:range pm:Decision ;
+    rdfs:comment "文書に記された決定を示す。"@ja,
+        "Identifies a decision recorded in the document."@en .
+
+pm:requestsChangeTo a rdf:Property ;
+    rdfs:label "変更対象の成果物"@ja, "requests change to"@en ;
+    rdfs:domain pm:ChangeRequest ;
+    rdfs:range pm:Deliverable ;
+    rdfs:comment "変更要求の対象となる成果物を示す。"@ja,
+        "Identifies a deliverable that the change request proposes to revise."@en .
+
+# @codex-coder [bridge-codex2] (operator-supervised)
