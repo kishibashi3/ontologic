@@ -7,6 +7,7 @@ mod issue_workflow;
 pub mod model;
 mod oxigraph_backend;
 pub mod record_readers;
+pub mod records;
 mod store;
 mod view;
 mod wire;

@@ -930,6 +930,7 @@ dependencies = [
  "ontologic-core",
  "open",
  "oxigraph",
+ "serde_json",
  "tokio",
 ]
 
@@ -940,8 +941,10 @@ dependencies = [
  "calamine",
  "oxigraph",
  "pdf-extract",
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
