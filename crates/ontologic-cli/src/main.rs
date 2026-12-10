@@ -12,9 +12,10 @@ const STANDARD_VOCABULARY: &[u8] = include_bytes!("../../../vocab/ontologic-pm.t
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--no-open"] {
-        return match standard_vocabulary::initialize()
-            .and_then(|()| web::serve(args.is_empty()).map_err(Into::into))
-        {
+        if let Err(error) = standard_vocabulary::initialize() {
+            eprintln!("標準語彙の初回投入に失敗しました。ダッシュボードを起動します。({error})");
+        }
+        return match web::serve(args.is_empty()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("ontologic: {error}");
