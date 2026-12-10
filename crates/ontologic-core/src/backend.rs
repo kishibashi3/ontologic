@@ -398,18 +398,12 @@ mod tests {
     // ---- trait 越しの実行（ランタイム無し。決定の記録 0013 の見極めの再現） ----
 
     use std::sync::Mutex;
-    use std::task::{Context, Poll, Wake, Waker};
-
-    struct NoopWake;
-    impl Wake for NoopWake {
-        fn wake(self: std::sync::Arc<Self>) {}
-    }
+    use std::task::{Context, Poll, Waker};
 
     /// ランタイム無しで future を最後まで進める。
     fn block_on<F: Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
-        let waker = Waker::from(std::sync::Arc::new(NoopWake));
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
         loop {
             if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
                 return v;
