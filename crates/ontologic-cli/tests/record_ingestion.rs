@@ -294,6 +294,7 @@ fn rebuild_lists_legacy_records_without_a_current_path_as_unknown() -> Result<()
     // 旧ストアの形式を再現するため、原文と出所を残して現行版の対応を除く。
     {
         let store = oxigraph::store::Store::open(workspace.0.join("state/vocabulary"))?;
+        // この IRI は oxigraph_backend.rs の pred("current-record") が生成する。
         let predicate = oxigraph::model::NamedNodeRef::new("urn:ontologic:p:current-record")?;
         let pointers = store
             .quads_for_pattern(None, Some(predicate), None, None)

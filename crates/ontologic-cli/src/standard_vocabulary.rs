@@ -100,7 +100,7 @@ async fn initialize_workspace(
                     ) =>
                 {
                     return Err(format!(
-                        "標準語彙の提案 {} の出典を読み出せませんでした。提案を保持しました。({error})",
+                        "標準語彙の提案 {} の記録または出典を読み出せませんでした。提案を保持しました。({error})",
                         proposal.id.0
                     )
                     .into());
@@ -753,8 +753,12 @@ mod tests {
                 })
                 .await
                 .unwrap_err();
-                assert!(error.to_string().contains("出典を読み出せませんでした"));
-                assert!(!error.to_string().contains("一致しません"));
+                let message = error.to_string();
+                assert!(message.contains(&format!(
+                    "標準語彙の提案 {} の記録または出典を読み出せませんでした",
+                    proposal.0
+                )));
+                assert!(!message.contains("一致しません"));
 
                 let store = Store::open(&store_path)?;
                 let open = store.proposals(ProposalState::Open).await?;
