@@ -1,4 +1,88 @@
-const emptyState = document.querySelector("#empty-state");
-if (emptyState) {
-  emptyState.textContent = "表示できる案件はまだありません。";
+interface Source {
+  record: string;
+  location: string;
 }
+
+interface Item {
+  id: string | number;
+  sources: Source[];
+}
+
+interface Dashboard {
+  version: number | null;
+  types: { class: string; count: number; members: Item[] }[];
+  proposals: Item[];
+  problems: Item[];
+}
+
+function renderItems(items: Item[]): HTMLUListElement {
+  const list = document.createElement("ul");
+  for (const item of items) {
+    const row = document.createElement("li");
+    row.textContent = String(item.id);
+    const sources = document.createElement("ul");
+    for (const source of item.sources) {
+      const entry = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = "/records/" + encodeURIComponent(source.record);
+      link.textContent = source.record;
+      entry.append(link, " ・ " + source.location);
+      sources.append(entry);
+    }
+    if (item.sources.length) row.append(sources);
+    else row.append(" ・ 記録なし");
+    list.append(row);
+  }
+  return list;
+}
+
+function group(label: string, count: number, items: Item[]): HTMLElement {
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = label + "（" + count + "件）";
+  details.append(summary);
+  details.addEventListener("toggle", () => {
+    if (details.open && items.length && details.childElementCount === 1) {
+      details.append(renderItems(items));
+    }
+  });
+  return details;
+}
+
+async function refresh(): Promise<void> {
+  const status = document.querySelector("#empty-state");
+  const content = document.querySelector("#dashboard");
+  if (!status || !content) return;
+
+  status.textContent = "案件を読み込んでいます。";
+  content.replaceChildren();
+  try {
+    const response = await fetch("/api/dashboard");
+    if (!response.ok) throw new Error(String(response.status));
+    const data: Dashboard = await response.json();
+    if (data.version === null) {
+      status.textContent = "表示できる案件はまだありません。";
+      return;
+    }
+    status.textContent = "語彙の版 " + data.version;
+    content.append(
+      group("未確定の提案", data.proposals.length, data.proposals),
+      group("未解決の問題", data.problems.length, data.problems),
+    );
+    const title = document.createElement("h2");
+    title.textContent = "型ごとの件数";
+    content.append(title);
+    if (!data.types.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "型が確定した個体はありません。";
+      content.append(empty);
+    }
+    for (const type of data.types) {
+      content.append(group(type.class, type.count, type.members));
+    }
+  } catch {
+    status.textContent = "案件を読み込めませんでした。再読み込みしてください。";
+  }
+}
+
+void refresh();

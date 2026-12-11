@@ -36,6 +36,7 @@ jobs:
       - run: npm ci --prefix crates/ontologic-cli/web --ignore-scripts
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test
+      - run: cargo test -p ontologic-cli measure_dashboard -- --nocapture
 
   # 永続化（RocksDB。C++ のビルド）を使わない構成でも、ontologic-core が通ることを確かめる（library-api §9.1）。
   # 既存のジョブ（上と下）はワークスペース全体で、ontologic-cli が persistent を有効にするため C++ のビルドを含む。

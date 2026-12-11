@@ -8,14 +8,16 @@
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
     main { max-width: 56rem; margin: 4rem auto; padding: 0 1.5rem; }
     h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); }
-    #empty-state { border: 1px solid GrayText; border-radius: .5rem; padding: 2rem; }
+    details { padding: .75rem 0; border-bottom: 1px solid GrayText; overflow-wrap: anywhere; }
+    summary { cursor: pointer; }
   </style>
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
   <main>
     <h1>案件ダッシュボード</h1>
-    <p id="empty-state"></p>
+    <p id="empty-state" role="status"></p>
+    <div id="dashboard"></div>
   </main>
 </body>
 </html>

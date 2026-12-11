@@ -37,4 +37,7 @@ script=$(curl --fail --silent --show-error --max-time 5 --include "${url}dashboa
 [[ "$script" == *'content-type: text/javascript; charset=utf-8'* ]]
 [[ "$script" == *'表示できる案件はまだありません。'* ]]
 [[ "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "${url}missing")" == 404 ]]
-echo 'Release binary served the dashboard and its script.'
+data=$(curl --fail --silent --show-error --max-time 5 "${url}api/dashboard")
+jq -e '.version == null and .types == [] and .proposals == [] and .problems == []' <<<"$data"
+[[ "$(curl --silent --show-error --max-time 5 --header 'Host: example.invalid' --output /dev/null --write-out '%{http_code}' "${url}api/dashboard")" == 403 ]]
+echo 'Release binary served the dashboard, script, and live data.'

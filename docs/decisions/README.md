@@ -68,6 +68,7 @@
 | [0022](0022-vocab-store-implementation.md) | 語彙ストアの実装: 行ノードの写し方、保存形、衝突のガード、取り消しの提案者 | 採用 |
 | [0025](0025-standard-vocabulary-recovery.md) | 標準語彙の提案の回復 | 採用 |
 | [0026](0026-record-version-visibility.md) | 記録一覧と全文検索の版 | 採用 |
+| [0027](0027-live-dashboard.md) | 案件ダッシュボードのライブ生成 | 採用 |
 
 ---
 
