@@ -79,7 +79,7 @@ jobs:
           mkdir -p binaries/backend-eval
           cp target/release/ontologic binaries/
 
-          # persistent（RocksDB、C++ が要る）つきのバイナリ。実行には libstdc++ だけが要る（#156）
+          # persistent（RocksDB、C++ が要る）つきのバイナリ。実行時に要る C++ 側は libstdc++ と libgcc_s（#156）
           mkdir -p binaries/persistent
           cargo build --locked --release -p ontologic-core --features persistent --example measure_section9
           cp target/release/examples/measure_section9 binaries/persistent/
