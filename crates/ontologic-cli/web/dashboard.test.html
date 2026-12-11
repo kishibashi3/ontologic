@@ -46,6 +46,7 @@
     const individual = (namespace, name) =>
       "urn:ontologic:ind:" + encodeURIComponent(namespace) + ":" + encodeURIComponent(name);
     equal(stakeholderTitle(individual("A部", "田中")), "A部.田中", "Japanese individual");
+    equal(stakeholderTitle(individual("A\\B", "C\\D")), "A\\\\B.C\\\\D", "backslashes in namespace and name");
     const external = "https://example.invalid/person/A";
     equal(stakeholderTitle(external), external, "external IRI fallback");
     const malformed = "urn:ontologic:ind:A:%GG";

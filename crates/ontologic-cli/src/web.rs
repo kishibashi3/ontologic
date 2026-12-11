@@ -143,6 +143,14 @@ mod tests {
 
     use super::*;
 
+    struct TestStore(PathBuf);
+
+    impl Drop for TestStore {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn host_must_match_listener_authority() {
         let authority = "127.0.0.1:12345";
@@ -167,13 +175,6 @@ mod tests {
 
     #[test]
     fn record_download_and_locked_store() -> Result<(), Box<dyn std::error::Error>> {
-        struct TestStore(PathBuf);
-        impl Drop for TestStore {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-
         let path = TestStore(
             std::env::temp_dir().join(format!("ontologic-web-record-{}", std::process::id())),
         );
@@ -228,5 +229,62 @@ mod tests {
                 assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
                 Ok(())
             })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn store_locked_by_another_process() -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Command, Stdio};
+
+        const CHILD_STORE: &str = "ONTOLOGIC_TEST_CHILD_STORE";
+        const READY: &str = "store locked";
+
+        if let Some(path) = std::env::var_os(CHILD_STORE) {
+            let _store = Store::open(PathBuf::from(path))?;
+            println!("{READY}");
+            io::stdout().flush()?;
+            io::stdin().read_to_end(&mut Vec::new())?;
+            return Ok(());
+        }
+
+        let path = TestStore(
+            std::env::temp_dir().join(format!("ontologic-web-child-lock-{}", std::process::id())),
+        );
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "web::tests::store_locked_by_another_process",
+                "--nocapture",
+            ])
+            .env(CHILD_STORE, &path.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdin = child.stdin.take();
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing child stdout"))?;
+        let mut stdout = BufReader::new(stdout);
+        let result = (|| -> Result<_, Box<dyn std::error::Error>> {
+            for line in stdout.by_ref().lines() {
+                if line?.ends_with(READY) {
+                    return Ok(tokio::runtime::Builder::new_current_thread()
+                        .build()?
+                        .block_on(dashboard_data(State(path.0.clone())))
+                        .unwrap_or_else(|response| response));
+                }
+            }
+            Err(io::Error::other("child exited before locking the store").into())
+        })();
+        drop(stdin);
+        assert!(child.wait()?.success());
+        // RocksDB 11.0.4 (oxrocksdb-sys 0.5.13) reports Linux cross-process
+        // contention as "IO error: While lock file ... Resource temporarily unavailable".
+        let response = result?;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        Ok(())
     }
 }
