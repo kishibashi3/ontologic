@@ -398,3 +398,80 @@ fn subclass_chains_cycles_multiple_ranges_and_later_vocabulary() {
         assert_eq!(t.store.check_types(Some(before)).await.unwrap().len(), 1);
     });
 }
+
+#[test]
+fn the_merged_conflict_offers_a_retract_for_every_source() {
+    block_on(async {
+        let t = setup().await;
+        let (p, m) = (ind("A", "p"), ind("A", "m"));
+        t.typed(&p, PERSON).await;
+        t.typed(&m, MEETING).await;
+        let f1 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let f2 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let ids = t.store.open_type_issues().await.unwrap();
+        assert_eq!(ids.len(), 1);
+        let c = t
+            .store
+            .conflicts(ConflictStatus::Open)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == ids[0])
+            .unwrap();
+        let keys: Vec<_> = c
+            .candidates
+            .iter()
+            .filter_map(|c| match c {
+                Candidate::Retract { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains(&f1.key()) && keys.contains(&f2.key()));
+    });
+}
+
+#[test]
+fn a_type_added_after_version_v_is_not_used_when_reading_v() {
+    block_on(async {
+        let t = setup().await;
+        let (p, o) = (ind("A", "p"), ind("A", "o"));
+        t.typed(&p, PERSON).await;
+        t.add(&p.iri(), AFFIL, Term::Iri(o.iri())).await; // o の型が無い: 不明
+        let v = t.store.version().await.unwrap();
+        t.typed(&o, ORG).await; // v の後に型を足す
+        assert!(t.store.check_types(None).await.unwrap().is_empty());
+        let past = t.store.check_types(Some(v)).await.unwrap();
+        assert_eq!(past.len(), 1);
+        assert_eq!(past[0].verdict, TypeVerdict::Unknown);
+    });
+}
+
+#[test]
+fn types_follow_a_two_step_chain_of_confirmed_links() {
+    block_on(async {
+        let t = setup().await;
+        let (a, b, c, org) = (ind("A", "x"), ind("B", "x"), ind("C", "x"), ind("A", "org"));
+        t.typed(&org, ORG).await;
+        t.typed(&a, PERSON).await;
+        t.add(&c.iri(), AFFIL, Term::Iri(org.iri())).await; // c は型が無い
+        assert!(!t.store.check_types(None).await.unwrap().is_empty());
+        for (x, y) in [(&a, &b), (&b, &c)] {
+            let id = t
+                .store
+                .propose(
+                    &t.alice,
+                    vec![Candidate::ClaimIdentity {
+                        a: x.clone(),
+                        b: y.clone(),
+                        basis: Basis::statement("同じ人").unwrap(),
+                    }],
+                )
+                .await
+                .unwrap();
+            t.store.confirm(id, &t.bob).await.unwrap();
+        }
+        // A〜B〜C をたどって c が Person になる
+        assert!(t.store.check_types(None).await.unwrap().is_empty());
+    });
+}
