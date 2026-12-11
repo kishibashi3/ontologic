@@ -189,6 +189,10 @@ PAIRS = [
     ("warning.fill", "bg.surface", 3.0, "注意のアイコン"),
     ("danger.fill", "bg.surface", 3.0, "エラーのアイコン"),
     ("success.fill", "bg.surface", 3.0, "成功のアイコン"),
+    ("danger.text", "bg.surface", 4.5, "欄の下のエラー文・行の注記（取り込み）"),
+    ("success.text", "bg.surface", 3.0, "完了のアイコン（取り込みの進み具合）"),
+    ("accent.text", "bg.subtle", 4.5, "提案の印（下の帯）"),
+    ("text.muted", "bg.canvas", 4.5, "状態の一覧の札・副題（地）"),
 ]
 
 

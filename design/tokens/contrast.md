@@ -28,3 +28,7 @@ OKLCH を sRGB に変換し（色域の外は切り詰める）、WCAG 2.2 の�
 | `warning.fill` | `bg.surface` | 注意のアイコン | 3.0:1 | 3.40 合格 | 7.88 合格 |
 | `danger.fill` | `bg.surface` | エラーのアイコン | 3.0:1 | 4.65 合格 | 3.95 合格 |
 | `success.fill` | `bg.surface` | 成功のアイコン | 3.0:1 | 3.64 合格 | 5.04 合格 |
+| `danger.text` | `bg.surface` | 欄の下のエラー文・行の注記（取り込み） | 4.5:1 | 6.36 合格 | 8.86 合格 |
+| `success.text` | `bg.surface` | 完了のアイコン（取り込みの進み具合） | 3.0:1 | 7.60 合格 | 10.50 合格 |
+| `accent.text` | `bg.subtle` | 提案の印（下の帯） | 4.5:1 | 6.63 合格 | 8.56 合格 |
+| `text.muted` | `bg.canvas` | 状態の一覧の札・副題（地） | 4.5:1 | 6.89 合格 | 7.68 合格 |
