@@ -51,7 +51,7 @@ fn declared(t: &Term) -> Option<bool> {
 }
 
 /// 目的語の比較キー。個体を指す IRI は代表に寄せる（人が確定した接続だけ）。`Debug` の形に頼らない。
-fn term_key(t: &Term, view: &IdentityView) -> String {
+pub(crate) fn term_key(t: &Term, view: &IdentityView) -> String {
     match t {
         Term::Iri(i) => IndividualId::from_iri(i).map_or_else(
             || format!("i:{}", i.as_str()),
@@ -70,7 +70,7 @@ fn term_key(t: &Term, view: &IdentityView) -> String {
 /// 増えても、同じ矛盾）。
 type ContradictionKey = (Iri, Iri, BTreeSet<String>);
 
-fn subject_rep(subject: &Iri, view: &IdentityView) -> Iri {
+pub(crate) fn subject_rep(subject: &Iri, view: &IdentityView) -> Iri {
     IndividualId::from_iri(subject)
         .map_or_else(|| subject.clone(), |i| view.representative(&i).iri())
 }
