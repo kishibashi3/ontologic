@@ -7,13 +7,15 @@ use ontologic_core::{
 };
 use serde_json::{Value, json};
 
+const DCTERMS_DATE: &str = "http://purl.org/dc/terms/date";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 const PM_ISSUE: &str = "https://vocab.u-biosis.com/ontologic/pm#Issue";
+const PM_DECISION: &str = "https://vocab.u-biosis.com/ontologic/pm#Decision";
 const PM_ACTION_ITEM: &str = "https://vocab.u-biosis.com/ontologic/pm#ActionItem";
 
 pub(crate) fn empty() -> Value {
-    json!({"version": null, "types": [], "proposals": [], "problems": [], "work_items": []})
+    json!({"version": null, "types": [], "proposals": [], "problems": [], "work_items": [], "decisions": []})
 }
 
 pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Error> {
@@ -57,15 +59,7 @@ pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Erro
                         "urn:ontologic:property:due" => &mut due,
                         _ => continue,
                     };
-                    let value = match fact.object() {
-                        Term::Iri(iri) => iri.as_str(),
-                        Term::Literal(
-                            Literal::Plain(value)
-                            | Literal::Lang { value, .. }
-                            | Literal::Typed { value, .. },
-                        ) => value,
-                        Term::NoRecord => "記録なし",
-                    };
+                    let value = field_value(fact.object());
                     target
                         .entry(value)
                         .or_insert_with(BTreeSet::new)
@@ -80,6 +74,39 @@ pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Erro
                     "due": field_json(due),
                 }));
             }
+        }
+    }
+    let mut decisions = Vec::new();
+    if let Some(members) = types.get(PM_DECISION) {
+        for (id, sources) in members {
+            let query = FactQuery {
+                subject: Some(Iri::new(id.as_str())?),
+                ..FactQuery::default()
+            };
+            let fields = store.facts(&query, Some(version)).await?;
+            let mut title = BTreeMap::new();
+            let mut decided_by = BTreeMap::new();
+            let mut date = BTreeMap::new();
+            for row in &fields {
+                let fact = &row.fact;
+                let target = match fact.predicate().as_str() {
+                    "http://www.w3.org/2000/01/rdf-schema#label" => &mut title,
+                    "https://vocab.u-biosis.com/ontologic/pm#decidedBy" => &mut decided_by,
+                    DCTERMS_DATE => &mut date,
+                    _ => continue,
+                };
+                target
+                    .entry(field_value(fact.object()))
+                    .or_insert_with(BTreeSet::new)
+                    .insert(source_key(fact.source()));
+            }
+            decisions.push(json!({
+                "id": id,
+                "sources": source_json(sources.clone()),
+                "title": field_json(title),
+                "decided_by": field_json(decided_by),
+                "date": field_json(date),
+            }));
         }
     }
     let types: Vec<_> = types
@@ -107,8 +134,18 @@ pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Erro
         .collect();
 
     Ok(
-        json!({"version": version.0, "types": types, "proposals": proposals, "problems": problems, "work_items": work_items}),
+        json!({"version": version.0, "types": types, "proposals": proposals, "problems": problems, "work_items": work_items, "decisions": decisions}),
     )
+}
+
+fn field_value(term: &Term) -> &str {
+    match term {
+        Term::Iri(iri) => iri.as_str(),
+        Term::Literal(
+            Literal::Plain(value) | Literal::Lang { value, .. } | Literal::Typed { value, .. },
+        ) => value,
+        Term::NoRecord => "記録なし",
+    }
 }
 
 fn field_json(values: BTreeMap<&str, BTreeSet<(&str, &str)>>) -> Vec<Value> {
@@ -229,6 +266,68 @@ mod tests {
                 assert_eq!(item["due"][0]["id"], "2027-01-15");
                 assert_eq!(item["due"][0]["sources"][0]["record"], record.as_str());
                 assert_eq!(item["due"][0]["sources"][0]["location"], "line:3");
+                Ok(())
+            })
+    }
+
+    #[test]
+    fn decisions_show_confirmed_fields_and_sources() -> Result<(), Box<dyn Error>> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::in_memory()?;
+                let proposer = Actor::agent("test-extractor")?;
+                let approver = Approver::human(Actor::human("test-reviewer")?)?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: b"Adopt the schedule\nReviewer: test-reviewer\nDate: 2026-12-11"
+                            .to_vec(),
+                        origin: "decisions.txt".into(),
+                        content_hash: "decisions".into(),
+                    })
+                    .await?;
+                let subject = Iri::new("urn:test:schedule")?;
+                let mut candidates = Vec::new();
+                for (predicate, object, location) in [
+                    (RDF_TYPE, Term::Iri(Iri::new(PM_DECISION)?), "line:1"),
+                    (
+                        "http://www.w3.org/2000/01/rdf-schema#label",
+                        Term::Literal(Literal::Plain("Adopt the schedule".into())),
+                        "line:1",
+                    ),
+                    (
+                        "https://vocab.u-biosis.com/ontologic/pm#decidedBy",
+                        Term::Iri(Iri::new("urn:test:reviewer")?),
+                        "line:2",
+                    ),
+                    (
+                        DCTERMS_DATE,
+                        Term::Literal(Literal::Plain("2026-12-11".into())),
+                        "line:3",
+                    ),
+                ] {
+                    let source = store.source(&record, Location::new(location)?).await?;
+                    candidates.push(Candidate::AddFact(Fact::new(
+                        subject.clone(),
+                        Iri::new(predicate)?,
+                        object,
+                        source,
+                    )));
+                }
+                let proposal = store.propose(&proposer, candidates).await?;
+                assert_eq!(generate(&store).await?["decisions"], json!([]));
+                store.confirm(proposal, &approver).await?;
+                let dashboard = generate(&store).await?;
+                let item = &dashboard["decisions"][0];
+                assert_eq!(item["title"][0]["id"], "Adopt the schedule");
+                assert_eq!(item["date"][0]["id"], "2026-12-11");
+                assert_eq!(
+                    item["date"][0]["sources"][0],
+                    json!({"record": record.as_str(), "location": "line:3"})
+                );
+                assert_eq!(item["decided_by"][0]["id"], "urn:test:reviewer");
+                assert_eq!(item["sources"][0]["record"], record.as_str());
+                assert_eq!(item["decided_by"][0]["sources"][0]["location"], "line:2");
                 Ok(())
             })
     }
