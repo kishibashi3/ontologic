@@ -271,3 +271,26 @@ fn past_versions_and_no_vocabulary_are_handled() {
         assert!(bare.check_types(None).await.unwrap().is_empty());
     });
 }
+
+#[test]
+fn the_report_counts_unknown_apart_from_passed_and_mismatched() {
+    block_on(async {
+        let t = setup().await;
+        let (p, o, m, u) = (ind("A", "p"), ind("A", "o"), ind("A", "m"), ind("A", "u"));
+        t.typed(&p, PERSON).await;
+        t.typed(&o, ORG).await;
+        t.typed(&m, MEETING).await;
+        t.add(&p.iri(), AFFIL, Term::Iri(o.iri())).await; // 定義域・値域とも合格（2 件）
+        t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await; // 定義域は合格、値域は不適合
+        t.add(&u.iri(), AFFIL, Term::Iri(o.iri())).await; // 定義域は不明、値域は合格
+        t.add(&p.iri(), AGE, Term::NoRecord).await; // 照合しない
+        let r = t.store.type_report(None).await.unwrap();
+        assert_eq!((r.checked, r.passed, r.mismatched, r.unknown), (6, 4, 1, 1));
+        assert_eq!(r.checked, r.passed + r.mismatched + r.unknown);
+        assert_eq!(r.issues.len(), 2);
+        assert_eq!(t.store.check_types(None).await.unwrap(), r.issues);
+        // 語彙の無いストアは全部 0
+        let bare = Store::in_memory().unwrap();
+        assert_eq!(bare.type_report(None).await.unwrap().checked, 0);
+    });
+}

@@ -276,6 +276,7 @@ impl Store {
 ```rust
 impl Store {
     pub async fn check_types(&self, at: Option<VersionNo>) -> Result<Vec<TypeIssue>, Error>;
+    pub async fn type_report(&self, at: Option<VersionNo>) -> Result<TypeReport, Error>;   // 件数つき。check_types は issues だけ
     pub async fn open_type_issues(&self) -> Result<Vec<ConflictId>, Error>;   // 最新を読む
 }
 ```
@@ -284,6 +285,7 @@ impl Store {
 
 - 述語 P の定義域 D（`rdfs:domain`）があれば、P を使う事実の主語は型 D（または D の下位）。値域 R（`rdfs:range`）があれば、目的語は型 R（または下位）。複数の宣言はすべて満たす。型は `rdf:type` の事実、上下は `rdfs:subClassOf` の事実（推移的）で読む。人が確定した接続でつながった個体の型は合わせる
 - **型が分からないものは不適合と別**: 個体に型の事実が無ければ `TypeVerdict::Unknown`（確かめられない。合格でも不適合でもない）、型があって期待と違えば `Mismatch`。値域が `xsd:` のデータ型ならリテラルの型を比べ（言語タグつき・型なしは `xsd:string`）、値域がクラスでリテラルなら `Mismatch`。`NoRecord` は見ない
+- **件数**: `type_report` は、照合した件数（`checked`）を、合格（`passed`）・不適合（`mismatched`）・確かめられなかった（`unknown`）に分けて返す（`checked = passed + mismatched + unknown`）。`unknown` は合格にも不適合にも数えない。`NoRecord` の目的語は照合の対象にしない（`checked` に入らない）
 - `open_type_issues` は、不適合を `TypeMismatch`、不明を `Other("型が不明")` の衝突として出す。対象は個体なら `Individual`、そうでなければ主語の IRI の `Fact`。候補は事実の `Retract`（根拠は仮。人が根拠を書き足して提案する）。同じ事実（主語・述語・目的語）の、同じ側・期待の型・種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。**確定を止めない**
 - 示せていない範囲: 規模の実測。型の事実の取り込み（LLM による抽出）。`rdfs:domain` を RDFS の推論でなく検算の規則として読むこと（0036）。同時に呼ぶ場合は未対応（§5.1 と同じ）
 

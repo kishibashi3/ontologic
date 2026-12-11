@@ -49,6 +49,21 @@ pub struct TypeIssue {
     pub verdict: TypeVerdict,
 }
 
+/// 型の適合の検算の件数。`unknown` は不適合にも合格にも数えない（確かめられなかった件数）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TypeReport {
+    /// 照合した件数（述語の宣言ごと・側ごとに、事実 1 件で 1 件）。
+    pub checked: usize,
+    /// 期待の型に合った件数。
+    pub passed: usize,
+    /// 期待の型と違った件数。
+    pub mismatched: usize,
+    /// 型の事実が無く、確かめられなかった件数。
+    pub unknown: usize,
+    /// `mismatched` と `unknown` の中身。
+    pub issues: Vec<TypeIssue>,
+}
+
 struct Schema {
     domain: BTreeMap<Iri, BTreeSet<Iri>>,
     range: BTreeMap<Iri, BTreeSet<Iri>>,
@@ -72,6 +87,27 @@ impl Schema {
     }
 }
 
+impl TypeReport {
+    fn record(&mut self, f: &Fact, side: Side, expected: &Iri, v: Option<TypeVerdict>) {
+        self.checked += 1;
+        match v {
+            None => self.passed += 1,
+            Some(v) => {
+                match v {
+                    TypeVerdict::Mismatch { .. } => self.mismatched += 1,
+                    TypeVerdict::Unknown => self.unknown += 1,
+                }
+                self.issues.push(TypeIssue {
+                    fact: f.clone(),
+                    side,
+                    expected: expected.clone(),
+                    verdict: v,
+                });
+            }
+        }
+    }
+}
+
 fn is_xsd(i: &Iri) -> bool {
     i.as_str().starts_with(XSD)
 }
@@ -88,6 +124,14 @@ impl<B: Backend> Store<B> {
     /// # Errors
     /// バックエンドの失敗。
     pub async fn check_types(&self, at: Option<VersionNo>) -> Result<Vec<TypeIssue>, Error> {
+        Ok(self.type_report(at).await?.issues)
+    }
+
+    /// `check_types` と同じ照合で、件数（合格・不適合・確かめられなかった）も返す。`Unknown` は合格にも不適合にも数えない。
+    ///
+    /// # Errors
+    /// バックエンドの失敗。
+    pub async fn type_report(&self, at: Option<VersionNo>) -> Result<TypeReport, Error> {
         let pred = |s: &str| -> Result<FactQuery, Error> {
             Ok(FactQuery {
                 subject: None,
@@ -115,7 +159,7 @@ impl<B: Backend> Store<B> {
             }
         }
         if schema.domain.is_empty() && schema.range.is_empty() {
-            return Ok(Vec::new());
+            return Ok(TypeReport::default());
         }
         let view = self.identity_view(at).await?;
         // 主語の代表 → 型（上位を含む）
@@ -130,7 +174,7 @@ impl<B: Backend> Store<B> {
         }
         let mut preds: BTreeSet<Iri> = schema.domain.keys().cloned().collect();
         preds.extend(schema.range.keys().cloned());
-        let mut out = Vec::new();
+        let mut rep = TypeReport::default();
         for p in preds {
             for sf in self
                 .facts(
@@ -145,28 +189,22 @@ impl<B: Backend> Store<B> {
                 let f = sf.fact;
                 for d in schema.domain.get(&p).into_iter().flatten() {
                     let have = types.get(&subject_rep(f.subject(), &view));
-                    if let Some(v) = verdict(have, d) {
-                        out.push(TypeIssue {
-                            fact: f.clone(),
-                            side: Side::Domain,
-                            expected: d.clone(),
-                            verdict: v,
-                        });
-                    }
+                    rep.record(&f, Side::Domain, d, verdict(have, d));
                 }
                 for r in schema.range.get(&p).into_iter().flatten() {
-                    if let Some(v) = range_verdict(f.object(), r, &types, &view) {
-                        out.push(TypeIssue {
-                            fact: f.clone(),
-                            side: Side::Range,
-                            expected: r.clone(),
-                            verdict: v,
-                        });
+                    if matches!(f.object(), Term::NoRecord) {
+                        continue; // 「記録なし」と確かめたものは、照合の対象にしない
                     }
+                    rep.record(
+                        &f,
+                        Side::Range,
+                        r,
+                        range_verdict(f.object(), r, &types, &view),
+                    );
                 }
             }
         }
-        Ok(out)
+        Ok(rep)
     }
 
     /// 型の適合の結果を衝突としてキューに出す。事実は変えず、確定を止めない。最新を読む。

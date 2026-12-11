@@ -22,7 +22,7 @@ pub use identity_candidates::{IdentityCandidate, NameOptions, SharedName, name_k
 pub use issue_workflow::run_issue_workflow;
 pub use oxigraph_backend::OxigraphBackend;
 pub use store::{ConflictPolicy, PolicyOutcome, Store};
-pub use type_check::{Side, TypeIssue, TypeVerdict};
+pub use type_check::{Side, TypeIssue, TypeReport, TypeVerdict};
 pub use verify::{Contradiction, FUNCTIONAL, SourceReport};
 pub use view::{IdentityLink, IdentityView, Resolution, StoredFact};
 
