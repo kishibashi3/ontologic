@@ -24,7 +24,7 @@ use crate::backend::{
     AppliedChange, Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictKind,
     ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewRecord,
     Proposal, ProposalDecision, ProposalState, RawIdentityLink, RawSource, RawStoredFact, RawTerm,
-    Record, ResolutionRecord,
+    Record, RecordOrigin, ResolutionRecord,
 };
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
@@ -847,6 +847,8 @@ impl OxigraphBackend {
         let id = RecordId::new(rec.content_hash.clone()).map_err(st)?;
         let n = node("record", &hex(id.as_str().as_bytes()));
         let mut b = Batch::default();
+        let path = node("record-path", &hex(rec.origin.as_bytes()));
+        self.set(&mut b, &path, "current-record", id.as_str())?;
         if let Some(origin) = self.get(&n, "origin")? {
             if rec.origin != origin {
                 b.adds.push(Quad::new(
@@ -855,8 +857,8 @@ impl OxigraphBackend {
                     OxLiteral::new_simple_literal(rec.origin),
                     GraphName::DefaultGraph,
                 ));
-                self.commit(b)?;
             }
+            self.commit(b)?;
             return Ok(id);
         }
         Self::declare(&mut b, &n, "Record");
@@ -886,8 +888,8 @@ impl OxigraphBackend {
         }))
     }
 
+    // 呼び出し元が書き込みロックを保持する。
     fn record_origins_now(&self) -> BResult<Vec<(RecordId, String)>> {
-        let _guard = self.lock()?;
         let mut origins = Vec::new();
         let predicate = pred("record-origin");
         for node in self.nodes_of("Record")? {
@@ -1222,7 +1224,26 @@ impl Backend for OxigraphBackend {
     }
 
     async fn record_origins(&self) -> BResult<Vec<(RecordId, String)>> {
+        let _guard = self.lock()?;
         self.record_origins_now()
+    }
+
+    async fn record_versions(&self) -> BResult<Vec<RecordOrigin>> {
+        let _guard = self.lock()?;
+        self.record_origins_now()?
+            .into_iter()
+            .map(|(id, origin)| {
+                let path = node("record-path", &hex(origin.as_bytes()));
+                let is_current = self
+                    .get(&path, "current-record")?
+                    .map(|current| current == id.as_str());
+                Ok(RecordOrigin {
+                    id,
+                    origin,
+                    is_current,
+                })
+            })
+            .collect()
     }
 
     async fn put_proposal(&self, by: ActorId, cands: Vec<Candidate>) -> BResult<ProposalId> {

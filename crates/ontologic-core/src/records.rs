@@ -11,10 +11,18 @@ use crate::backend::{Backend, NewRecord};
 use crate::model::{Location, RecordId, Source};
 use crate::record_readers::{ReaderError, RecordReader, RecordReaders, RecordText};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordVersion {
+    Current,
+    Previous,
+    Unknown,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct IndexedRecord {
     pub id: RecordId,
     pub origin: String,
+    pub version: RecordVersion,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +53,21 @@ impl RecordIndex {
                  key INTEGER PRIMARY KEY, id TEXT NOT NULL, origin TEXT NOT NULL,
                  UNIQUE(id, origin)
              );
+             CREATE INDEX IF NOT EXISTS records_by_origin ON records(origin);
+             CREATE TABLE IF NOT EXISTS current_records (
+                 origin TEXT PRIMARY KEY, id TEXT NOT NULL
+             );
+             CREATE VIEW IF NOT EXISTS record_versions AS
+                 SELECT r.key, r.id, r.origin,
+                     CASE
+                         WHEN c.id = r.id THEN 'current'
+                         WHEN c.id IS NOT NULL THEN 'previous'
+                         WHEN EXISTS (SELECT 1 FROM records other
+                                      WHERE other.origin = r.origin AND other.key <> r.key)
+                             THEN 'unknown'
+                         ELSE 'current'
+                     END AS version
+                 FROM records r LEFT JOIN current_records c ON c.origin = r.origin;
              CREATE TABLE IF NOT EXISTS parts (
                  key INTEGER PRIMARY KEY, record_key INTEGER NOT NULL REFERENCES records(key),
                  location TEXT NOT NULL, body TEXT NOT NULL
@@ -69,6 +92,8 @@ impl RecordIndex {
 
     /// 対応形式のファイルを再帰的に保存する。配下のシンボリックリンクはたどらない。
     /// 読み取れない項目は報告にまとめ、残りのファイルの処理を続ける。
+    /// 索引の書き込みを直列化するため、原文の登録中も SQLite の書き込み
+    /// トランザクションを保持する。返される future は `Send` を実装しない。
     ///
     /// # Errors
     /// 起点のディレクトリを開けない場合。
@@ -130,6 +155,9 @@ impl RecordIndex {
         let body = fs::read(path)?;
         let parts = reader.read(&body)?;
         let content_hash = format!("{:x}", Sha256::digest(&body));
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = store
             .register_record(NewRecord {
                 body,
@@ -138,10 +166,14 @@ impl RecordIndex {
             })
             .await?;
 
-        let tx = self.connection.transaction()?;
         Self::write_record(&tx, &id, &origin, &parts)?;
+        Self::set_current(&tx, &id, &origin)?;
         tx.commit()?;
-        Ok(IndexedRecord { id, origin })
+        Ok(IndexedRecord {
+            id,
+            origin,
+            version: RecordVersion::Current,
+        })
     }
 
     /// 保存済みの原文と出所から索引を作り直す。取り込みと同じリーダーを指定する。
@@ -173,26 +205,34 @@ impl RecordIndex {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut origins = store.backend().record_origins().await?;
-        origins.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then(a.1.cmp(&b.1)));
-        tx.execute_batch("DELETE FROM parts; DELETE FROM records;")?;
-        for group in origins.chunk_by(|a, b| a.0 == b.0) {
-            let id = &group[0].0;
-            let paths = group.iter().filter_map(|(_, origin)| {
+        let mut origins = store.backend().record_versions().await?;
+        origins.sort_unstable_by(|a, b| {
+            a.id.as_str()
+                .cmp(b.id.as_str())
+                .then(a.origin.cmp(&b.origin))
+        });
+        tx.execute_batch("DELETE FROM parts; DELETE FROM records; DELETE FROM current_records;")?;
+        for group in origins.chunk_by(|a, b| a.id == b.id) {
+            let id = &group[0].id;
+            let paths = group.iter().filter_map(|entry| {
                 readers
-                    .reader_for(Path::new(origin))
-                    .map(|reader| (origin, reader))
+                    .reader_for(Path::new(&entry.origin))
+                    .map(|reader| (entry, reader))
             });
             let mut paths = paths.peekable();
             if paths.peek().is_none() {
                 continue;
             }
             let record = store.record(id).await?;
-            for (origin, reader) in paths {
+            for (entry, reader) in paths {
+                let origin = &entry.origin;
                 let parts = reader
                     .read(&record.body)
                     .map_err(|error| format!("{origin}: {error}"))?;
                 Self::write_record(&tx, id, origin, &parts)?;
+                if entry.is_current == Some(true) {
+                    Self::set_current(&tx, id, origin)?;
+                }
             }
         }
         tx.commit()?;
@@ -223,14 +263,34 @@ impl RecordIndex {
         Ok(())
     }
 
+    fn set_current(tx: &Transaction<'_>, id: &RecordId, origin: &str) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT INTO current_records(origin, id) VALUES (?1, ?2)
+             ON CONFLICT(origin) DO UPDATE SET id = excluded.id",
+            params![origin, id.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// 現行版を一覧にする。
+    ///
     /// # Errors
     /// 索引を読み取れない場合。
     pub fn list(&self) -> Result<Vec<IndexedRecord>, ReaderError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, origin FROM records ORDER BY origin, id")?;
+        self.list_versions(false)
+    }
+
+    /// 現行版を一覧にする。`include_history` を指定すると旧版と版が不明な記録も返す。
+    ///
+    /// # Errors
+    /// 索引を読み取れない場合。
+    pub fn list_versions(&self, include_history: bool) -> Result<Vec<IndexedRecord>, ReaderError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, origin, version FROM record_versions
+             WHERE ?1 OR version = 'current' ORDER BY origin, id",
+        )?;
         statement
-            .query_map([], indexed_record)?
+            .query_map([include_history], indexed_record)?
             .collect::<Result<_, _>>()
             .map_err(Into::into)
     }
@@ -240,6 +300,18 @@ impl RecordIndex {
     /// # Errors
     /// 索引を読み取れない場合。
     pub fn search(&self, query: &str) -> Result<Vec<RecordHit>, ReaderError> {
+        self.search_versions(query, false)
+    }
+
+    /// `include_history` を指定すると旧版と版が不明な記録も検索する。
+    ///
+    /// # Errors
+    /// 索引を読み取れない場合。
+    pub fn search_versions(
+        &self,
+        query: &str,
+        include_history: bool,
+    ) -> Result<Vec<RecordHit>, ReaderError> {
         if query.is_empty() {
             return Ok(Vec::new());
         }
@@ -247,32 +319,32 @@ impl RecordIndex {
         // FTS5 の trigram は NUL 以降を索引に入れない。該当する行は直接照合する。
         let filter = if indexed {
             "p.key IN (
-                 SELECT rowid FROM part_search WHERE part_search MATCH ?2
+                 SELECT rowid FROM part_search WHERE part_search MATCH ?3
                  UNION ALL SELECT key FROM parts WHERE instr(body, char(0)) > 0
-             ) AND instr(p.body, ?1) > 0"
+             ) AND instr(p.body, ?2) > 0"
         } else {
-            "instr(p.body, ?1) > 0"
+            "instr(p.body, ?2) > 0"
         };
         let sql = format!(
-            "SELECT r.id, r.origin, p.location, p.body FROM parts p
-             JOIN records r ON r.key = p.record_key WHERE {filter}
+            "SELECT r.id, r.origin, r.version, p.location, p.body FROM parts p
+             JOIN record_versions r ON r.key = p.record_key
+             WHERE ({filter}) AND (?1 OR r.version = 'current')
              ORDER BY r.origin, r.id, p.key"
         );
         let mut statement = self.connection.prepare(&sql)?;
         let phrase = format!("\"{}\"", query.replace('"', "\"\""));
-        let bindings = if indexed {
-            vec![query, &phrase]
-        } else {
-            vec![query]
-        };
+        let mut bindings: Vec<&dyn rusqlite::ToSql> = vec![&include_history, &query];
+        if indexed {
+            bindings.push(&phrase);
+        }
         statement
             .query_map(rusqlite::params_from_iter(bindings), |row| {
                 Ok(RecordHit {
                     record: indexed_record(row)?,
                     part: RecordText {
-                        location: Location::new(row.get::<_, String>(2)?)
-                            .map_err(|error| invalid_column(2, error))?,
-                        text: row.get(3)?,
+                        location: Location::new(row.get::<_, String>(3)?)
+                            .map_err(|error| invalid_column(3, error))?,
+                        text: row.get(4)?,
                     },
                 })
             })?
@@ -302,6 +374,11 @@ fn indexed_record(row: &Row<'_>) -> rusqlite::Result<IndexedRecord> {
     Ok(IndexedRecord {
         id: RecordId::new(row.get::<_, String>(0)?).map_err(|error| invalid_column(0, error))?,
         origin: row.get(1)?,
+        version: match row.get::<_, String>(2)?.as_str() {
+            "current" => RecordVersion::Current,
+            "previous" => RecordVersion::Previous,
+            _ => RecordVersion::Unknown,
+        },
     })
 }
 
@@ -325,6 +402,35 @@ mod tests {
             origin: origin.into(),
             content_hash: format!("{:x}", Sha256::digest(body)),
         }))
+    }
+
+    #[test]
+    fn legacy_index_reports_unknown_when_current_record_cannot_be_determined()
+    -> Result<(), ReaderError> {
+        let mut index = RecordIndex::open(":memory:")?;
+        let tx = index.connection.transaction()?;
+        let first = RecordId::new("first")?;
+        let second = RecordId::new("second")?;
+        let parts = [RecordText {
+            location: Location::new("L1")?,
+            text: "searchable".into(),
+        }];
+
+        RecordIndex::write_record(&tx, &first, "single.txt", &parts)?;
+        RecordIndex::write_record(&tx, &first, "multiple.txt", &parts)?;
+        RecordIndex::write_record(&tx, &second, "multiple.txt", &parts)?;
+        tx.commit()?;
+
+        let records = index.list()?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].origin, "single.txt");
+        assert_eq!(records[0].version, RecordVersion::Current);
+        assert_eq!(index.search("searchable")?.len(), 1);
+        let history = index.search_versions("searchable", true)?;
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].record.version, RecordVersion::Unknown);
+        assert_eq!(history[1].record.version, RecordVersion::Unknown);
+        Ok(())
     }
 
     #[test]
@@ -366,6 +472,7 @@ mod tests {
             vec![IndexedRecord {
                 id,
                 origin: "supported.txt".into(),
+                version: RecordVersion::Current,
             }]
         );
         assert_eq!(index.search("searchable")?.len(), 1);

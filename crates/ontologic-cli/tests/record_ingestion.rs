@@ -62,7 +62,17 @@ fn records_are_searchable_after_reopening_originals_and_index() -> Result<(), Re
     assert_eq!(first["failures"].as_array().map(Vec::len), Some(1));
     fs::remove_file(input.join("broken.pdf"))?;
     workspace.run(&["ingest", "state", "input"], true)?;
-    assert_eq!(workspace.run(&["list", "state"], true)?, first["records"]);
+    let listed = workspace.run(&["list", "state"], true)?;
+    let listed = listed.as_array().ok_or("記録が配列ではありません")?;
+    let imported = first["records"]
+        .as_array()
+        .ok_or("記録が配列ではありません")?;
+    assert_eq!(listed.len(), imported.len());
+    for (record, imported) in listed.iter().zip(imported) {
+        assert_eq!(record["id"], imported["id"]);
+        assert_eq!(record["origin"], imported["origin"]);
+        assert_eq!(record["version"], "現行");
+    }
     fs::remove_dir_all(input)?;
 
     let results = workspace.run(&["search", "state", "needle"], true)?;
@@ -141,11 +151,67 @@ fn rebuild_recovers_all_paths_and_locations_from_the_store() -> Result<(), Reade
     fs::write(input.join("first.txt"), b"new needle\n")?;
     workspace.run(&["ingest", "state", "input"], true)?;
     let list = workspace.run(&["list", "state"], true)?;
-    assert_eq!(list.as_array().map(Vec::len), Some(5));
+    assert_eq!(list.as_array().map(Vec::len), Some(4));
+    let all = workspace.run(&["list", "state", "--include-history"], true)?;
+    assert_eq!(all.as_array().map(Vec::len), Some(5));
+    let versions_for_first = |records: &Value| -> Result<Vec<(String, String)>, ReaderError> {
+        let mut versions: Vec<_> = records
+            .as_array()
+            .ok_or("記録が配列ではありません")?
+            .iter()
+            .filter(|record| {
+                record["origin"]
+                    .as_str()
+                    .is_some_and(|origin| Path::new(origin).ends_with("input/first.txt"))
+            })
+            .map(|record| {
+                Ok((
+                    record["id"]
+                        .as_str()
+                        .ok_or("記録 ID がありません")?
+                        .to_owned(),
+                    record["version"]
+                        .as_str()
+                        .ok_or("版の状態がありません")?
+                        .to_owned(),
+                ))
+            })
+            .collect::<Result<_, ReaderError>>()?;
+        versions.sort();
+        Ok(versions)
+    };
+    let current = versions_for_first(&list)?;
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].1, "現行");
+    assert_ne!(current[0].0, id);
+    let mut versions = vec![current[0].clone(), (id.to_owned(), "旧版".to_owned())];
+    versions.sort();
+    assert_eq!(versions_for_first(&all)?, versions);
+
     let hits = workspace.run(&["search", "state", "needle"], true)?;
-    assert_eq!(hits.as_array().map(Vec::len), Some(5));
+    assert_eq!(hits.as_array().map(Vec::len), Some(4));
+    assert_eq!(versions_for_first(&hits)?, current);
+    let all_hits = workspace.run(&["search", "state", "needle", "--include-history"], true)?;
+    assert_eq!(versions_for_first(&all_hits)?, versions);
+    assert_eq!(all_hits.as_array().map(Vec::len), Some(5));
+
+    // 同じ原文が別のパスでは現行版であり続ける。
+    let original_hits = workspace.run(&["search", "state", "original"], true)?;
+    assert_eq!(original_hits.as_array().map(Vec::len), Some(1));
+    assert_eq!(original_hits[0]["id"], id);
+    assert_eq!(original_hits[0]["version"], "現行");
     let source = workspace.run(&["source", "state", id, "L2"], true)?;
     assert_eq!(source["text"], serde_json::json!(["original needle"]));
+
+    // 同じ内容に戻した取り込みは、既存 ID をそのパスの現行版に戻す。
+    fs::write(input.join("first.txt"), original)?;
+    workspace.run(&["ingest", "state", "input"], true)?;
+    assert_eq!(
+        versions_for_first(&workspace.run(&["list", "state"], true)?)?,
+        vec![(id.to_owned(), "現行".to_owned())]
+    );
+    fs::write(input.join("first.txt"), b"new needle\n")?;
+    workspace.run(&["ingest", "state", "input"], true)?;
 
     fs::remove_dir_all(input)?;
     fs::remove_file(workspace.0.join("state/records.sqlite3"))?;
@@ -154,6 +220,14 @@ fn rebuild_recovers_all_paths_and_locations_from_the_store() -> Result<(), Reade
         assert_eq!(rebuilt["records"], 5);
         assert_eq!(workspace.run(&["list", "state"], true)?, list);
         assert_eq!(workspace.run(&["search", "state", "needle"], true)?, hits);
+        assert_eq!(
+            workspace.run(&["list", "state", "--include-history"], true)?,
+            all
+        );
+        assert_eq!(
+            workspace.run(&["search", "state", "needle", "--include-history"], true)?,
+            all_hits
+        );
         assert_eq!(workspace.run(&["source", "state", id, "L2"], true)?, source);
     }
     Ok(())
