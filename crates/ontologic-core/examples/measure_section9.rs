@@ -81,6 +81,10 @@ fn confirm_time(mk: &dyn Fn() -> S, n: usize) -> Vec<f64> {
         .collect()
 }
 
+fn loadavg() -> String {
+    std::fs::read_to_string("/proc/loadavg").map_or_else(|_| "?".into(), |x| x.trim().to_string())
+}
+
 fn main() {
     let dir = std::env::args().nth(1);
     let tmp = |tag: &str| {
@@ -112,9 +116,24 @@ fn main() {
         println!("| {n} | {} | {} |", f(&m), f(&p));
     }
 
-    println!("\n## §9.3 facts_by_source（ms、確定層の件数別、永続、{RUNS} 回の中央値）\n");
+    println!(
+        "\n## §9.3 facts_by_source（ms、確定層の件数別、永続、{RUNS} 記録の中央値 [最小–最大]）\n"
+    );
     println!("| 確定件数 | 1 記録・1 位置 | 1 記録全体 |\n|---|---|---|");
-    for total in [10_000usize, 100_000] {
+    // TOTALS=1000000 のようにカンマ区切りで確定件数を指定できる（既定は 10,000 と 100,000）。
+    let totals: Vec<usize> = std::env::var("TOTALS").map_or_else(
+        |_| vec![10_000, 100_000],
+        |v| {
+            v.split(',')
+                .map(|x| {
+                    x.trim()
+                        .parse()
+                        .expect("TOTALS は数のカンマ区切り（桁区切りの , は使えない）")
+                })
+                .collect()
+        },
+    );
+    for total in totals {
         block_on(async {
             let path = tmp(&format!("q{total}"));
             let s = Store::open(&path).expect("open");
@@ -142,7 +161,38 @@ fn main() {
                 b.push(t.elapsed().as_secs_f64() * 1000.0);
                 eprintln!("hits {} / {}", x.len(), y.len());
             }
-            println!("| {total} | {:.1} | {:.1} |", median(a), median(b));
+            let mm = |v: &Vec<f64>| {
+                let mn = v.iter().cloned().fold(f64::MAX, f64::min);
+                let mx = v.iter().cloned().fold(0.0, f64::max);
+                format!("{:.1} [{mn:.1}–{mx:.1}]", median(v.clone()))
+            };
+            println!("| {total} | {} | {} |", mm(&a), mm(&b));
+            eprintln!("loadavg {total}: {}", loadavg());
+            drop(s);
+            // §9.1 (3) 再起動後の読み取り: 開き直しの時間と全件の読み取りの時間（版の読み取りの時間は測っていない）。
+            // 開き直しの open を 3 回測る（open → version → drop）。最後の 1 回だけ facts 全件も測る。
+            let mut opens = vec![];
+            for _ in 0..3 {
+                let t = Instant::now();
+                let s = Store::open(&path).expect("reopen");
+                opens.push(t.elapsed().as_secs_f64() * 1000.0);
+                let ver = s.version().await.expect("version");
+                eprintln!("reopen {total}: version {ver:?}, loadavg {}", loadavg());
+                drop(s);
+            }
+            println!("open {total}: {} ms（3 回）", mm(&opens));
+            let s = Store::open(&path).expect("reopen");
+            let t = Instant::now();
+            let all = s
+                .facts(&ontologic_core::backend::FactQuery::default(), None)
+                .await
+                .expect("facts");
+            eprintln!(
+                "facts(全件) {total}: {} 件 {:.1} ms（1 回）, loadavg {}",
+                all.len(),
+                t.elapsed().as_secs_f64() * 1000.0,
+                loadavg()
+            );
             drop(s);
             let _ = std::fs::remove_dir_all(path);
         });
