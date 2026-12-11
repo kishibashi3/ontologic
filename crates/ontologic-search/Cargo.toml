@@ -9,5 +9,13 @@ publish.workspace = true
 ontologic-core = { path = "../ontologic-core" }
 tantivy = "0.27.0"
 
+[features]
+# 測定の example が永続ストアを使う（ontologic-core の persistent。C++ のビルドが入る）。
+persistent = ["ontologic-core/persistent"]
+
+[[example]]
+name = "measure_search"
+required-features = ["persistent"]
+
 [lints]
 workspace = true
