@@ -1,5 +1,5 @@
 /*
- * 全画面で共通の枠（目次・道しるべ・原文の頁）と、台帳の部品。
+ * 全画面で共通の枠（目次・現在地の帯・原文のパネル）と、台帳の部品。
  * #203 で全体から設計し直した版。各画面のモック（#199〜#202）はこの CSS を読む。
  * 参照するのは tokens.css の役割の層と部品の層だけ（--p-* の素の値は参照しない）。
  */
@@ -29,7 +29,7 @@ button { font: inherit; color: inherit; }
 .muted { color: var(--color-text-muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* ---------- 枠: 目次（左）・道しるべ（上）・本文・原文の頁（右） ---------- */
+/* ---------- 枠: 目次（左）・現在地の帯（上）・本文・原文のパネル（右） ---------- */
 
 .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
 .app--with-source { grid-template-columns: 224px minmax(0, 1fr) 380px; }
@@ -94,7 +94,7 @@ button { font: inherit; color: inherit; }
 .ledger-version { display: flex; justify-content: space-between; padding: 0 var(--space-inline-xs); font-size: var(--text-caption); color: var(--color-text-muted); }
 .ledger-version strong { color: var(--color-text-default); font-variant-numeric: tabular-nums; }
 
-/* 道しるべ（上）: どこにいるかと、戻る先 */
+/* 現在地の帯（上）: どこにいるかと、戻る先 */
 .main { min-width: 0; }
 .crumbs {
   position: sticky; top: 0; z-index: 5;
@@ -175,7 +175,7 @@ button { font: inherit; color: inherit; }
 .seal-date { white-space: nowrap; font-size: var(--text-caption); color: var(--color-text-muted); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .unsealed { display: inline-block; width: 30px; height: 30px; border: 1.5px dashed var(--color-proposal-line); border-radius: 50%; vertical-align: middle; }
 
-/* 出典: 人が読める出所の名前と位置。記録 ID は原文の頁で出す */
+/* 出典: 人が読める出所の名前と位置。記録 ID は原文のパネルで出す */
 .src { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-inline-xs); font-size: var(--text-small); color: var(--color-accent-text); background: transparent; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .src .icon { align-self: center; }
 .src:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -189,7 +189,7 @@ button { font: inherit; color: inherit; }
 .fields dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-inline-xs) var(--space-inline-md); }
 .detail-actions { grid-column: 2; display: flex; gap: var(--space-inline-md); padding-top: var(--space-inline-sm); }
 
-/* ---------- 原文の頁（右から開く） ---------- */
+/* ---------- 原文のパネル（右から開く） ---------- */
 
 .source-page {
   position: sticky; top: 0; height: 100vh; overflow: auto;
