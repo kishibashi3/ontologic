@@ -269,14 +269,12 @@ impl SearchIndex {
 
 fn body_text(readers: &RecordReaders, origins: &BTreeSet<String>, body: &[u8]) -> String {
     for o in origins {
-        if let Some(reader) = readers.reader_for(Path::new(o)) {
-            if let Ok(texts) = reader.read(body) {
-                return texts
-                    .into_iter()
-                    .map(|t| t.text)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-            }
+        if let Some(Ok(texts)) = readers.reader_for(Path::new(o)).map(|r| r.read(body)) {
+            return texts
+                .into_iter()
+                .map(|t| t.text)
+                .collect::<Vec<_>>()
+                .join("\n");
         }
     }
     std::str::from_utf8(body)
