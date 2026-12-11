@@ -1371,4 +1371,30 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn unset_removes_value_set_earlier_in_same_batch() -> BResult<()> {
+        let backend = OxigraphBackend::in_memory()?;
+        let n = NamedNode::new_unchecked("urn:test:s");
+        let other = NamedNode::new_unchecked("urn:test:o");
+        let mut b = Batch::default();
+        backend.set(&mut b, &n, "active", "1")?;
+        backend.set(&mut b, &other, "active", "x")?;
+        // 同じ (主語, 述語) を足し直すと、先に足した値は外れて 1 件になる（retain の分岐）
+        backend.set(&mut b, &n, "active", "2")?;
+        let p = pred("active");
+        let mine: Vec<_> = b
+            .adds
+            .iter()
+            .filter(|q| q.subject == NamedOrBlankNode::from(n.clone()) && q.predicate == p)
+            .collect();
+        assert_eq!(mine.len(), 1);
+        // 別の主語の値は残る
+        assert_eq!(b.adds.len(), 2);
+        // unset すると足した値が消え、索引からも外れる
+        backend.unset(&mut b, &n, "active")?;
+        assert_eq!(b.adds.len(), 1);
+        assert!(b.set_keys.len() == 1);
+        Ok(())
+    }
 }
