@@ -97,10 +97,11 @@ fn main() {
         // CASES=A,C のように、場合の頭文字で絞れる（B は 100 万体だと 5,000 万組になりメモリを食うので外せる）
         let only = std::env::var("CASES").ok();
         for (label, namer) in cases {
-            if let Some(o) = &only {
-                if !o.split(',').any(|c| label.starts_with(c.trim())) {
-                    continue;
-                }
+            if only
+                .as_ref()
+                .is_some_and(|o| !o.split(',').any(|c| label.starts_with(c.trim())))
+            {
+                continue;
             }
             let t = Instant::now();
             let s = build(n, &namer);
