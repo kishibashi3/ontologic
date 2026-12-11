@@ -1,5 +1,5 @@
 //! `docs/library-api.md` §9.1〜9.3 の実測（#8）。`cargo run --release -p ontologic-core --example measure_section9`。
-//! 使い方: `measure_section9 [persist_dir]`。出力は Markdown の表。
+//! 使い方: `measure_section9 [persist_dir]`。環境変数 SKIP_9_2 を付けると §9.2 を飛ばす。出力は Markdown の表。
 
 use std::time::Instant;
 
@@ -86,7 +86,10 @@ fn main() {
     };
     println!("## §9.2 confirm（ms、{RUNS} 回、中央値 [最小–最大]）\n");
     println!("| 件数 | メモリ内 | 永続 |\n|---|---|---|");
-    for n in [10usize, 1000, 10000] {
+    // SKIP_9_2=1 で §9.2 を飛ばし §9.3 だけ測る（測る中身は変えない）。
+    let skip_92 = std::env::var_os("SKIP_9_2").is_some();
+    let sizes: &[usize] = if skip_92 { &[] } else { &[10, 1000, 10000] };
+    for &n in sizes {
         let m = confirm_time(&|| Store::in_memory().expect("mem"), n);
         let k = std::sync::atomic::AtomicUsize::new(0);
         let p = confirm_time(
