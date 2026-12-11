@@ -1,6 +1,6 @@
 //! #142 `Store::open` の中の処理ごとの時間と、`Store` 経由の保存量。
 //! `cargo run --release -p ontologic-core --features persistent --example measure_open_parts -- <dir> <確定件数> [開き直しの回数]`。
-//! `Store` が書いたディレクトリを (a) `Store::open` と (b) oxigraph の `Store::open` で交互に開き、時間と quad 数を出す。
+//! `Store` が書いたディレクトリを (a) `Store::open` と (b) oxigraph の `Store::open` で交互に開き、時間と quad 数を出す。各回は oxigraph 直接 → `Store::open` の順なので、`Store::open` の値は各回の 2 回目の open（直前に oxigraph 直接の open と drop を済ませた後）の値である。
 //! `Store::open` は `OxigraphBackend::open` が `OxStore::open` を呼ぶだけで、SQLite も標準語彙の照合も open では行わない。
 
 #![allow(clippy::expect_used, reason = "実測用の example")]
