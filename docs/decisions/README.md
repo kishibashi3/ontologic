@@ -75,6 +75,7 @@
 | [0032](0032-default-backend-oxigraph.md) | 既定バックエンドは Oxigraph、出典の位置は事実ごとに持つ | 採用 |
 | [0033](0033-goal-best-ontology-pm.md) | プロジェクトの目標と方法の核 | 採用 |
 | [0034](0034-llm-extraction-boundary.md) | 語彙抽出の LLM 接続、利用者のキー、出典検証 | 採用（PR #158 の merge 時点） |
+| [0035](0035-functional-predicate-declaration.md) | 「関数的」の述語の宣言の置き場所 | 採用（planner の判断。PR の merge で記録） |
 
 ---
 

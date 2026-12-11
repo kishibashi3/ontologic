@@ -253,6 +253,23 @@ impl Store {
 - 計算量: 同じキーの個体が n 体なら組は n(n-1)/2。`open_conflict` は 1 件ごとに開いた衝突を読み直すので、k 件開くと O(k²)。「未定」のような汎用の label が多くの個体に付くと大きくなる。0033 が禁じるのは取りこぼしで、分割して処理するのは反しない。規模の実測は #12 段 4
 - 示せていない範囲: 名前以外の手がかり（所属・メール等）の候補。読みの揺れ（漢字とかな）、完全な case folding（`STRASSE` と `straße`）、ゼロ幅スペース、空白の有無（`田中　太郎` と `田中太郎`）。規模の実測（段 4）。同時に呼ぶ場合
 
+### 5.2 検算（#12 段 2）
+
+```rust
+impl Store {
+    pub async fn check_contradictions(&self, at: Option<VersionNo>) -> Result<Vec<Contradiction>, Error>;
+    pub async fn open_contradictions(&self) -> Result<Vec<ConflictId>, Error>;   // 最新を読む
+    pub async fn check_sources(&self, index: Option<&RecordIndex>, at: Option<VersionNo>) -> Result<SourceReport, Error>;
+}
+```
+
+検算は読み取りと衝突の出力だけで、事実も接続も変えない。近似（打ち切り・サンプリング）は入れない（決定の記録 0033）。
+
+- **矛盾**（決定の記録 0035）: 述語 P は、確定層に `(P, FUNCTIONAL, "true")` の事実が有効なとき関数的。同じ個体（`identity_view` の代表が同じ。人が確定した接続だけで寄せる）の、`at` で同時に有効な事実どうしで、関数的な述語の目的語が食い違うとき矛盾。関数的でない述語は複数の目的語を許す。目的語は `Term` の等しさで比べる（`"田中"` と `"田中"@ja` は別の値。`NoRecord` と値は食い違う）。個体でない主語は、その主語どうしで照合する
+- `open_contradictions` は `SourceContradiction` の衝突を出す。候補は各事実の `Retract`（根拠は仮: その事実自身の出典。人が選んで根拠を書き足す）、根拠の説明に食い違う目的語と出典を書く。同じ事実の組の衝突が `Open` でも `Resolved` でもすでにあれば出さない（解かれた衝突を開き直さない）。衝突が開いている間は、対象の個体の確定が #42 の guard で止まる。人は `resolve_conflict` で解いてから `Retract` を提案・確定する。同時に呼ぶ場合は未対応（§5.1 と同じ）
+- **出典の確かめ**: `Fact` は型で出典を必須にしているので、出典の無い事実は作れない。`check_sources` が確かめるのは (i) 出典の記録が登録済みか、(ii) `index` を渡したときだけ、出典の位置が索引にあるか。`SourceReport.location_unchecked`（索引が無い、または記録が索引に無い）は**確かめていない**で、合格（`location_verified`）に数えない。位置が本文に実在するかは、索引の reader が作る位置（行・ページ等）との一致で見る
+- 示せていない範囲: 型の適合（段 3）。矛盾の衝突を出す規模の実測。出典の確かめを衝突として出す入口（`SourceReport` を返すだけ）。標準語彙のどの述語を関数的にするか（0035）
+
 ## 6. 読み取り
 
 断面生成・ダッシュボード・取り込み・CLI は、次の読み取りを使う。すべて `at: Option<VersionNo>`（`None` は最新の確定）を取り、**確定層**を読む。提案層は `proposals` で別に読む（断面に提案を混ぜない）。
