@@ -73,6 +73,8 @@
 | [0029](0029-live-decisions.md) | 決定事項の断面 | 採用 |
 | [0030](0030-live-stakeholders.md) | 関係者の表示名と出典 | レビュー中 |
 | [0031](0031-published-dashboard.md) | 発行した案件ダッシュボードの記録と版 | 採用 |
+| [0032](0032-default-backend-oxigraph.md) | 既定バックエンドは Oxigraph、出典の位置は事実ごとに持つ | 採用 |
+| [0033](0033-goal-best-ontology-pm.md) | プロジェクトの目標と方法の核 | 採用 |
 
 ---
 
