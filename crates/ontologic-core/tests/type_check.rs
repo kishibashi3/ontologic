@@ -511,6 +511,6 @@ fn types_follow_a_two_step_chain_of_confirmed_links() {
 
 #[test]
 fn types_follow_a_two_step_chain_confirmed_in_the_other_order() {
-    // B〜C → A〜B。後から確定した A〜B で、A の型が C へ 2 段で届く（木が星形にならない順）
+    // B〜C → A〜B。後から確定した A〜B で、A の型が C へ 2 段で届く（木が星形にならない順。代表は辞書順で決まるので、A が代表になる前提）
     two_step_chain([(1, 2), (0, 1)]);
 }
