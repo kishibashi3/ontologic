@@ -63,7 +63,6 @@
 | [0018](0018-pm-vocabulary-properties.md) | 標準語彙の関係 | 採用 |
 | [0019](0019-pm-vocabulary-rdfs.md) | 標準語彙の RDFS 表現 | 採用 |
 | [0020](0020-conflict-assess-and-reassess.md) | 衝突の方針の呼び出しを 1 回にし、提案の作成と結び付けを 1 回の呼び出しにする | 採用 |
-
 | [0021](0021-embedded-pm-vocabulary.md) | バイナリに同梱した標準語彙の出力と利用者の対応づけ | 採用 |
 | [0022](0022-vocab-store-implementation.md) | 語彙ストアの実装: 行ノードの写し方、保存形、衝突のガード、取り消しの提案者 | 採用 |
 | [0025](0025-standard-vocabulary-recovery.md) | 標準語彙の提案の回復 | 採用 |

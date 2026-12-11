@@ -5,7 +5,7 @@
 | 状態 | 採用 |
 | 日付 | 2026-12-10 |
 | 決めた人 | 所有者（kishibashi3）。記録は @writer-ja が構想書の改訂（#6）で起こした |
-| 出典 | [#4 issuecomment-7571639531](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7571639531)（出典の粒度）、[#4 issuecomment-7573721452](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7573721452)（既定バックエンド）、[#4 issuecomment-7575081165](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7575081165)（測り直し）、#3、`docs/backend-eval-result.md` |
+| 出典 | [#4 issuecomment-7571639531](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7571639531)（出典の粒度）、[#4 issuecomment-7573721452](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7573721452)（既定バックエンド）、[#4 issuecomment-7575081165](https://github.com/kishibashi3/ontologic/issues/4#issuecomment-7575081165)（測り直し）、[#101 issuecomment-7609979842](https://github.com/kishibashi3/ontologic/issues/101#issuecomment-7609979842)（確定の速さの目安）、#3、`docs/backend-eval-result.md` |
 
 ## 問い
 
@@ -29,15 +29,17 @@
 
 - 出典の粒度: 事実ごとの出典からは、個体ごとの出典を射影で作れる。逆は出典を読み直さないと作れない。所有者の言葉は「一旦それで作るか。あとから個体ごとバージョン作るのは簡単だろ」（@muse 経由、2026-12-10T01:24Z。#4 issuecomment-7571639531）
 - 既定バックエンド: 所有者の決定（@muse 経由、2026-12-10T03:11Z。#4 issuecomment-7573721452）。報告が未検証とした項目は決定の前提にせず、API の設計（#7）と語彙ストアの実装（#8）の中で確かめる。戻れる形で進める。バックエンドは #7 で決める trait の裏に置き、方法の不変条件はライブラリ層で持つ
-- 測り直しの値（報告 §3.4、#4 issuecomment-7575081165）でも、目安を超えたのは #3 の比較の案3b だけで、Oxigraph を採る前提は崩れていない
 
 ## 帰結
 
 - 構想書 §10「技術方針」と §14「決定事項」に反映した（#6）
 - ライブラリ API とバックエンドの境界は決定の記録 0013 に置いた
 - 語彙ストアの実装は、事実ごとに行のノードを作る写し方を採り、RDF-star は採らなかった（決定の記録 0022）。写し方はアダプタの内部に閉じ、trait の外に出さない
+- 決定の後の測り直し（報告 §3.4、#4 issuecomment-7575081165、2026-12-10T04:31Z）で、目安を超えたのは #3 の比較の案3b だけだった。Oxigraph を採る前提が崩れていないことは、planner が確かめた
 - 確定の速さは #8 の実測で暫定の目安（1,000 事実の確定が 1 秒以下）を超えた。所有者は超えたまま #8 を閉じてよいと決め、原因の調査を #101 に分けた（#8 issuecomment-7606625754）
-- 見直す条件: 報告が未検証とした項目のどれかで Oxigraph が成り立たないと分かったとき。SQLite のクアッド表に差し替えるかを所有者に上げる
+- 原因は #101 で特定し、#107 で直した。修正後の 1,000 事実の確定は、メモリ内 72.6 ms・永続 329.3 ms で目安を満たす（`docs/backend-eval-result.md` §5.1・§5.2）。所有者は目安を見直さないと決めた（#101 issuecomment-7609979842、2026-12-11）。写し方の変更と SQLite への差し替えは要らない（同 §5.1）
+- 永続化は任意の機能にした（#121）。全文検索との組み合わせは測った（同 §5.5）。未検証で残るのは、出典の索引の有無での比較、検索の結果が古いことを呼び出す側に知らせる仕組み（未実装）、C++ ツールチェーン無しの環境でのビルドである（同 §5）
+- 見直す条件: 未検証で残る項目のどれかで Oxigraph が成り立たないと分かったとき。SQLite のクアッド表に差し替えるかを所有者に上げる
 
 ---
 
