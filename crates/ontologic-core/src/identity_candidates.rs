@@ -160,6 +160,8 @@ impl<B: Backend> Store<B> {
 
     /// 名寄せの候補を、`Identity` の衝突としてキューに出す。接続は作らない。
     ///
+    /// 衝突のキューは今の状態に対する操作なので、版は取らず、常に最新を読む。
+    ///
     /// すでに同じ組の `Identity` の衝突がある（`Open`・`Resolved` を問わない）組は出さない。解かれた衝突を
     /// 黙って開き直さないためで、開き直すかは人の判断（`reassess` ではなく新しい根拠での提案）。
     /// 返すのは、今回出した衝突の ID。
@@ -169,7 +171,6 @@ impl<B: Backend> Store<B> {
     pub async fn open_identity_candidates(
         &self,
         opts: &NameOptions,
-        at: Option<VersionNo>,
     ) -> Result<Vec<ConflictId>, Error> {
         let mut seen: BTreeSet<(IndividualId, IndividualId)> = BTreeSet::new();
         for st in [ConflictStatus::Open, ConflictStatus::Resolved] {
@@ -185,7 +186,7 @@ impl<B: Backend> Store<B> {
             }
         }
         let mut out = Vec::new();
-        for c in self.identity_candidates(opts, at).await? {
+        for c in self.identity_candidates(opts, None).await? {
             if seen.contains(&(c.a.clone(), c.b.clone())) {
                 continue;
             }
@@ -210,6 +211,8 @@ impl<B: Backend> Store<B> {
                     candidates: vec![Candidate::ClaimIdentity {
                         a: c.a,
                         b: c.b,
+                        // 仮の根拠。この候補を人が書き換えずに確定すると、名前の一致だけを根拠にした接続になる。
+                        // 衝突の候補をそのまま提案に写す入口は、いまの core には無い（人が根拠を書いて `propose` する）。
                         basis: Basis::statement(
                             "名寄せの候補（名前の一致）。確認者が同一とする根拠を書き足す",
                         )?,

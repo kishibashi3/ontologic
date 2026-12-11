@@ -176,12 +176,15 @@ impl IndividualId {
 }
 
 impl IndividualId {
-    /// `iri()` の逆。個体の IRI でなければ `None`（語彙の項目など、個体でない主語）。
+    /// `iri()` の逆。`iri()` が作る形の IRI だけを個体とみなし、それ以外（語彙の項目など個体でない主語、
+    /// 正規形でない符号化）は `None`。
     #[must_use]
     pub fn from_iri(iri: &Iri) -> Option<Self> {
         let rest = iri.as_str().strip_prefix("urn:ontologic:ind:")?;
         let (ns, local) = rest.split_once(':')?;
-        Self::new(Namespace::new(unpct(ns)?).ok()?, unpct(local)?).ok()
+        let id = Self::new(Namespace::new(unpct(ns)?).ok()?, unpct(local)?).ok()?;
+        // 正規形でない符号化（余分な `%41`、小文字の 16 進など）は個体の IRI ではない
+        (id.iri() == *iri).then_some(id)
     }
 }
 
@@ -450,6 +453,16 @@ mod tests {
             assert_eq!(IndividualId::from_iri(&id.iri()), Some(id));
         }
         assert_eq!(IndividualId::from_iri(&Iri::new("urn:x:a")?), None);
+        // 往復で一致しない（正規形でない）IRI は個体にしない
+        for bad in [
+            "urn:ontologic:ind:%41:u1",
+            "urn:ontologic:ind:A:%c3%a9",
+            "urn:ontologic:ind:A:%+F",
+            "urn:ontologic:ind:A:x:y",
+            "urn:ontologic:ind:A:田中",
+        ] {
+            assert_eq!(IndividualId::from_iri(&Iri::new(bad)?), None, "{bad}");
+        }
         assert_eq!(
             IndividualId::from_iri(&Iri::new("urn:ontologic:ind:a:%ZZ")?),
             None
