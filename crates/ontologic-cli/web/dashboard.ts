@@ -134,6 +134,33 @@ function renderDecisions(items: Decision[]): HTMLElement {
   return section;
 }
 
+function renderStakeholders(types: Dashboard["types"]): HTMLElement {
+  const section = document.createElement("section");
+  const heading = document.createElement("h2");
+  heading.textContent = "関係者";
+  section.append(heading);
+
+  const groups = [
+    ["https://vocab.u-biosis.com/ontologic/pm#Person", "人"],
+    ["https://vocab.u-biosis.com/ontologic/pm#Organization", "組織"],
+  ];
+  for (const [classIri, label] of groups) {
+    const groupHeading = document.createElement("h3");
+    groupHeading.textContent = label;
+    section.append(groupHeading);
+    const members = types.find(type => type.class === classIri)?.members ?? [];
+    if (!members.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "確定した個体はありません。";
+      section.append(empty);
+    }
+    for (const member of members) {
+      section.append(renderFields(String(member.id), [["種類の出典", [member]]]));
+    }
+  }
+  return section;
+}
+
 async function refresh(): Promise<void> {
   const status = document.querySelector("#empty-state");
   const content = document.querySelector("#dashboard");
@@ -154,7 +181,11 @@ async function refresh(): Promise<void> {
       group("未確定の提案", data.proposals.length, data.proposals),
       group("未解決の問題", data.problems.length, data.problems),
     );
-    content.append(renderWorkItems(data.work_items), renderDecisions(data.decisions));
+    content.append(
+      renderWorkItems(data.work_items),
+      renderDecisions(data.decisions),
+      renderStakeholders(data.types),
+    );
     const title = document.createElement("h2");
     title.textContent = "型ごとの件数";
     content.append(title);
