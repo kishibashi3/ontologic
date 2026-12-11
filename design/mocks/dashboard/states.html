@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>案件ダッシュボード — 状態の一覧（モック）</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="mock.css">
+  <script>
+    const theme = location.hash.slice(1);
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  </script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.5" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="2.5" fill="currentColor" stroke="none"/><circle cx="8" cy="15" r="2.5" fill="currentColor" stroke="none"/><path d="M5 5 15 7 8 15Z" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-source" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75M6 8h4.25M6 10.75h4.25"/></symbol>
+  <symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 1.75 15 14H1Z"/><path d="M8 6v3.5M8 11.75v.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v3.75M8 11v.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.6-2.9 2.6-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></symbol>
+  <symbol id="i-org" viewBox="0 0 16 16"><path d="M2.5 14V3.5l6-1.75V14M8.5 6h5v8M1.5 14h13M5 6v.01M5 8.5v.01M5 11v.01M11 8.5v.01M11 11v.01"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-task" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 16 16"><path d="M3.5 14.25V2h8.25l-1.75 3 1.75 3H3.5"/></symbol>
+  <symbol id="i-types" viewBox="0 0 16 16"><path d="m8 1.75 6.25 3.25L8 8.25 1.75 5Z"/><path d="m1.75 8 6.25 3.25L14.25 8M1.75 11 8 14.25 14.25 11"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 16 16"><path d="M5 3.5h8.5M5 8h8.5M5 12.5h8.5M2.25 3.5v.01M2.25 8v.01M2.25 12.5v.01"/></symbol>
+</svg>
+
+<header class="topbar">
+  <span class="brand"><svg class="brand__mark" aria-hidden="true"><use href="#i-mark"/></svg>ontologic</span>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <h1>状態の一覧</h1>
+    <p>案件ダッシュボードの部品の、読み込み中・空・エラー・極端な値</p>
+  </div>
+
+  <div class="state-grid">
+
+    <!-- 1. 読み込み中 -->
+    <div class="state">
+      <span class="state__label">1. 読み込み中（/api/dashboard の応答待ち）</span>
+      <div class="tile" aria-hidden="true">
+        <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg></span>
+        <div><div class="tile__label">未確定の提案</div><span class="skeleton" style="width: 48px; height: 32px; margin-top: 4px"></span></div>
+        <span></span>
+      </div>
+      <section class="card" aria-busy="true" aria-labelledby="s1">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg><h2 id="s1">課題・宿題</h2></div>
+        <p class="visually-hidden" role="status">案件を読み込んでいます。</p>
+        <ul class="list" aria-hidden="true">
+          <li><span class="skeleton" style="width: 48px"></span><span class="skeleton grow" style="max-width: 220px"></span><span class="skeleton" style="width: 72px"></span></li>
+          <li><span class="skeleton" style="width: 48px"></span><span class="skeleton grow" style="max-width: 180px"></span><span class="skeleton" style="width: 72px"></span></li>
+          <li><span class="skeleton" style="width: 48px"></span><span class="skeleton grow" style="max-width: 240px"></span><span class="skeleton" style="width: 72px"></span></li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- 2. 案件がまだ無い（version が null） -->
+    <div class="state">
+      <span class="state__label">2. 案件がまだ無い（語彙の版が null）</span>
+      <section class="card" aria-labelledby="s2">
+        <div class="empty" role="status">
+          <span class="empty__title"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><span id="s2">表示できる案件はまだありません。</span></span>
+          <p>記録を取り込むと、ここに確定した語彙の要約が出ます。</p>
+          <span class="code">ontologic record ingest .ontologic &lt;記録のディレクトリ&gt;</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- 3. 語彙ストアが開けない（503） -->
+    <div class="state">
+      <span class="state__label">3. 語彙ストアが開けない（503、本文はサーバーの文言）</span>
+      <div class="notice notice--warning" role="status">
+        <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+        <div><p><strong>案件を表示できません</strong></p><p>語彙ストアが見つかりません (/home/user/project/.ontologic/vocabulary)</p></div>
+      </div>
+    </div>
+
+    <!-- 4. 読み込みの失敗 -->
+    <div class="state">
+      <span class="state__label">4. 読み込みの失敗（503 以外の応答・通信の失敗）</span>
+      <div class="notice notice--danger" role="alert">
+        <svg class="icon" aria-hidden="true"><use href="#i-error"/></svg>
+        <div><p><strong>案件を読み込めませんでした。</strong></p><p>ページを再読み込みしてください。続くときは、端末の ontologic の出力を確かめてください。</p></div>
+      </div>
+    </div>
+
+    <!-- 5. 確定を待つものが 0 件 -->
+    <div class="state">
+      <span class="state__label">5. 未確定の提案・未解決の問題が 0 件</span>
+      <div class="tile tile--clear">
+        <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <div>
+          <div class="tile__label">未解決の問題</div>
+          <div class="tile__value"><span class="tile__figure">0</span><span class="tile__unit">件</span></div>
+        </div>
+        <button class="button button--quiet" type="button" disabled aria-label="未解決の問題の一覧">一覧</button>
+      </div>
+    </div>
+
+    <!-- 6. 断面が 0 件 -->
+    <div class="state">
+      <span class="state__label">6. 断面が 0 件（課題・宿題、決定事項、関係者）</span>
+      <section class="card" aria-labelledby="s6">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-decision"/></svg><h2 id="s6">決定事項</h2><span class="count">0 件</span></div>
+        <div class="empty">
+          <span class="empty__title">確定した決定事項はありません。</span>
+          <p>決定の提案は、確定するまで「未確定の提案」に出ます。</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- 7. 検索: 索引が追いついていない -->
+    <div class="state">
+      <span class="state__label">7. 全文検索: 索引が最新の記録に追いついていない</span>
+      <section class="card" aria-labelledby="s7">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h2 id="s7">記録の全文検索</h2></div>
+        <div class="card__body search">
+          <div class="search__row">
+            <div class="field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input class="input" type="search" value="移行" aria-label="検索語"></div>
+            <button class="button button--primary" type="button">検索</button>
+          </div>
+          <div class="notice notice--warning" role="status">
+            <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+            <div><p><strong>検索索引が最新の記録に追いついていません。</strong></p><p>索引 <span class="num">1,182</span> 件、ストア <span class="num">1,204</span> 件（記録と出所の組）。結果に新しい記録が出ないことがあります。</p></div>
+          </div>
+          <p class="status">検索結果 <span class="num">1</span> 件</p>
+          <ul class="hits">
+            <li><div class="hits__head"><a class="hits__origin" href="#">docs/計画書.md</a><span class="hits__meta">line:88 · 現行</span></div><p class="hits__text">見積の範囲外: 旧システムの 2019 年以前のデータの移行。</p></li>
+          </ul>
+        </div>
+      </section>
+    </div>
+
+    <!-- 8. 検索: 0 件・失敗・検索中 -->
+    <div class="state">
+      <span class="state__label">8. 全文検索: 検索中・0 件・失敗・入力が空</span>
+      <section class="card" aria-labelledby="s8">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h2 id="s8">記録の全文検索</h2></div>
+        <div class="card__body search">
+          <p class="status" role="status"><span class="skeleton" style="width: 16px; height: 16px; border-radius: 50%"></span>記録を検索しています。</p>
+          <p class="status">検索結果 <span class="num">0</span> 件。語を短くするか、別の表記で試してください。</p>
+          <div class="notice notice--danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-error"/></svg><p>記録を検索できませんでした。もう一度検索してください。</p></div>
+          <div class="field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input class="input" type="search" aria-invalid="true" aria-describedby="s8-err" aria-label="検索語"></div>
+          <p class="status" id="s8-err" style="color: var(--color-danger-text)"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-error"/></svg>検索語を入れてください。</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- 8b. 検索: 索引が無い（503） -->
+    <div class="state">
+      <span class="state__label">8b. 全文検索: 索引が無い（/api/record-search の 503、本文はサーバーの文言）</span>
+      <section class="card" aria-labelledby="s8b">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h2 id="s8b">記録の全文検索</h2></div>
+        <div class="card__body search">
+          <div class="search__row">
+            <div class="field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input class="input" type="search" value="見積" aria-label="検索語"></div>
+            <button class="button button--primary" type="button">検索</button>
+          </div>
+          <div class="notice notice--warning" role="status"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p>記録の索引が見つかりません (/home/user/project/.ontologic/records.idx)</p></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 9. 極端な値 -->
+    <div class="state">
+      <span class="state__label">9. 極端な値（桁の多い件数、pm 以外の長い IRI、長い名前空間、出典が多い）</span>
+      <section class="card" aria-labelledby="s9">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><h2 id="s9">型ごとの件数</h2><span class="count">214 型</span></div>
+        <ul class="types">
+          <li><div class="types__row" title="http://www.w3.org/ns/prov#Entity"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t1" aria-label="http://www.w3.org/ns/prov#Entity の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">http://www.w3.org/ns/prov#Entity</span></span><span class="types__count">1,204,388</span><span class="types__bar" aria-hidden="true"><span style="width: 100%"></span></span></div><ul class="list types__members" id="x-t1" hidden></ul></li>
+          <li><div class="types__row" title="https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t2" aria-label="https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria</span></span><span class="types__count">48,210</span><span class="types__bar" aria-hidden="true"><span style="width: 4%"></span></span></div><ul class="list types__members" id="x-t2" hidden></ul></li>
+          <li><div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Person"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t3" aria-label="pm:Person の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Person</span></span><span class="types__count">7</span><span class="types__bar" aria-hidden="true"><span style="width: 1%"></span></span></div><ul class="list types__members" id="x-t3" hidden></ul></li>
+        </ul>
+        <div class="subhead"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-person"/></svg>人</div>
+        <ul class="list">
+          <li><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-p1" aria-label="株式会社サンプル情報システム事業本部第二開発部.長谷川 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">株式会社サンプル情報システム事業本部第二開発部</span><span class="ind__dot">.</span>長谷川</span></span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>9e04c7b3<span class="source__loc">· line:1204</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="x-p1" aria-label="ほかに出典 38 件">+38</button></div><dl class="fields list__detail" id="x-p1" hidden></dl></li>
+          <li><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-p2" aria-label="A\.部.田中 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">A\.部</span><span class="ind__dot">.</span>田中</span></span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:8</span></a></div><dl class="fields list__detail" id="x-p2" hidden></dl></li>
+        </ul>
+      </section>
+    </div>
+
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>案件ダッシュボード — モック</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="mock.css">
+  <script>
+    // モック専用: URL の #dark / #light で配色を固定する（撮影用）。実装には持ち込まない。
+    const theme = location.hash.slice(1);
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  </script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.5" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="2.5" fill="currentColor" stroke="none"/><circle cx="8" cy="15" r="2.5" fill="currentColor" stroke="none"/><path d="M5 5 15 7 8 15Z" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-source" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75M6 8h4.25M6 10.75h4.25"/></symbol>
+  <symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 1.75 15 14H1Z"/><path d="M8 6v3.5M8 11.75v.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v3.75M8 11v.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.6-2.9 2.6-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></symbol>
+  <symbol id="i-org" viewBox="0 0 16 16"><path d="M2.5 14V3.5l6-1.75V14M8.5 6h5v8M1.5 14h13M5 6v.01M5 8.5v.01M5 11v.01M11 8.5v.01M11 11v.01"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-task" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 16 16"><path d="M3.5 14.25V2h8.25l-1.75 3 1.75 3H3.5"/></symbol>
+  <symbol id="i-types" viewBox="0 0 16 16"><path d="m8 1.75 6.25 3.25L8 8.25 1.75 5Z"/><path d="m1.75 8 6.25 3.25L14.25 8M1.75 11 8 14.25 14.25 11"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 16 16"><path d="M5 3.5h8.5M5 8h8.5M5 12.5h8.5M2.25 3.5v.01M2.25 8v.01M2.25 12.5v.01"/></symbol>
+</svg>
+
+<header class="topbar">
+  <span class="brand"><svg class="brand__mark" aria-hidden="true"><use href="#i-mark"/></svg>ontologic</span>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <h1>案件ダッシュボード</h1>
+    <p>確定した語彙の要約と、確定を待っている提案・問題</p>
+  </div>
+
+  <!-- 確定を待つもの -->
+  <p class="visually-hidden" id="empty-state" role="status"></p>
+  <section class="gate" aria-label="語彙の状態">
+    <div class="tile tile--clear">
+      <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>
+      <div>
+        <div class="tile__label">確定した語彙の版</div>
+        <div class="tile__value"><span class="tile__figure">128</span></div>
+      </div>
+      <span></span>
+    </div>
+    <div class="tile tile--proposal">
+      <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg></span>
+      <div>
+        <div class="tile__label">未確定の提案</div>
+        <div class="tile__value"><span class="tile__figure">7</span><span class="tile__unit">件</span></div>
+      </div>
+      <button class="button button--quiet" type="button" aria-expanded="true" aria-controls="proposals" aria-label="未確定の提案の一覧">
+        <svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg>一覧
+      </button>
+    </div>
+    <div class="tile tile--problem">
+      <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg></span>
+      <div>
+        <div class="tile__label">未解決の問題</div>
+        <div class="tile__value"><span class="tile__figure">3</span><span class="tile__unit">件</span></div>
+      </div>
+      <button class="button button--quiet" type="button" aria-expanded="true" aria-controls="problems" aria-label="未解決の問題の一覧">
+        <svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg>一覧
+      </button>
+    </div>
+  </section>
+
+  <div class="layout">
+    <div class="stack">
+      <section class="card" id="proposals" aria-labelledby="proposals-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true" style="color: var(--color-accent-text)"><use href="#i-pending"/></svg>
+          <h2 id="proposals-h">未確定の提案</h2><span class="count">7 件</span>
+        </div>
+        <ul class="list">
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-52" aria-label="提案 52 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">52</span></span><a class="source" href="/records/c40e5b72" title="記録 c40e5b72d1a8… の line:22"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:22</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="p-52" aria-label="ほかに出典 1 件">+1</button></div><dl class="fields list__detail" id="p-52" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:22</span></a><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:23</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-51" aria-label="提案 51 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">51</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:14"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:14</span></a></div><dl class="fields list__detail" id="p-51" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:14</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-49" aria-label="提案 49 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">49</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:12"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></div><dl class="fields list__detail" id="p-49" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></span></dd></dl></li>
+          <li class="is-open"><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="true" aria-controls="p-48" aria-label="提案 48 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">48</span></span><a class="source" href="/records/8b71d0aa" title="記録 8b71d0aa9f3e… の line:4"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><button class="source-more" type="button" aria-expanded="true" aria-controls="p-48" aria-label="ほかに出典 2 件">+2</button></div><dl class="fields list__detail" id="p-48"><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:31</span></a><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:19</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-46" aria-label="提案 46 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">46</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:3"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></div><dl class="fields list__detail" id="p-46" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-45" aria-label="提案 45 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">45</span></span><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></div><dl class="fields list__detail" id="p-45" hidden><dt>出典</dt><dd><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="p-44" aria-label="提案 44 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">44</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:52"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:52</span></a></div><dl class="fields list__detail" id="p-44" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:52</span></a></span></dd></dl></li>
+        </ul>
+      </section>
+
+      <section class="card" id="problems" aria-labelledby="problems-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true" style="color: var(--color-warning-fill)"><use href="#i-alert"/></svg>
+          <h2 id="problems-h">未解決の問題</h2><span class="count">3 件</span>
+        </div>
+        <ul class="list">
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="q-41" aria-label="問題 41 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">41</span></span><a class="source" href="/records/8b71d0aa" title="記録 8b71d0aa9f3e… の line:4"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="q-41" aria-label="ほかに出典 2 件">+2</button></div><dl class="fields list__detail" id="q-41" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:33</span></a><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:40</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="q-38" aria-label="問題 38 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">38</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:31"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:31</span></a></div><dl class="fields list__detail" id="q-38" hidden><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:31</span></a></span></dd></dl></li>
+          <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="q-35" aria-label="問題 35 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="id">35</span></span><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></div><dl class="fields list__detail" id="q-35" hidden><dt>出典</dt><dd><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></dd></dl></li>
+        </ul>
+      </section>
+
+
+      <!-- 課題・宿題 -->
+      <section class="card" aria-labelledby="work-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true"><use href="#i-task"/></svg>
+          <h2 id="work-h">課題・宿題</h2><span class="count">6 件</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table" aria-labelledby="work-h">
+            <thead>
+              <tr>
+                <th class="col-toggle sticky-col"><span class="visually-hidden">開く</span></th>
+                <th class="col-kind">種類</th>
+                <th>内容</th>
+                <th class="col-person">担当</th>
+                <th class="col-date">期限</th>
+                <th class="col-source">出典</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="w1" aria-label="見積書の改訂版を先方に送る の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-task"/></svg>宿題</span></td>
+                <td class="title" data-label="内容">見積書の改訂版を先方に送る</td>
+                <td data-label="担当"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span></td>
+                <td class="col-date" data-label="期限">2026-12-18</td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:12"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></td>
+              </tr>
+              <tr class="detail" id="w1" hidden>
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:action-12</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></span></dd><dt>内容</dt><dd><span class="value-line">見積書の改訂版を先方に送る<a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></span></dd><dt>担当</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></span></dd><dt>期限</dt><dd><span class="value-line"><span class="num">2026-12-18</span><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:13</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr class="is-open">
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="true" aria-controls="w2" aria-label="結合試験の環境が 1 月の第 2 週まで確保できない の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-issue"/></svg>課題</span></td>
+                <td class="title" data-label="内容">結合試験の環境が 1 月の第 2 週まで確保できない</td>
+                <td data-label="担当"><span class="ind"><span class="ind__ns">基盤チーム</span><span class="ind__dot">.</span>佐藤</span></td>
+                <td class="col-date" data-label="期限">2027-01-08</td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/8b71d0aa" title="記録 8b71d0aa9f3e… の line:4"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><button class="source-more" type="button" aria-expanded="true" aria-controls="w2" aria-label="ほかに出典 1 件">+1</button></td>
+              </tr>
+              <tr class="detail" id="w2">
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:issue-7</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:4</span></a><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:18</span></a></span></dd><dt>内容</dt><dd><span class="value-line">結合試験の環境が 1 月の第 2 週まで確保できない<a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:5</span></a></span></dd><dt>担当</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">基盤チーム</span><span class="ind__dot">.</span>佐藤</span><a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:6</span></a></span></dd><dt>期限</dt><dd><span class="value-line"><span class="num">2027-01-08</span><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:19</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="w3" aria-label="顧客側の承認フローが二段階であることを前提に、計画書のマイルストーンと受け入れ試験の日程を引き直し、関係者全員に共有する の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-task"/></svg>宿題</span></td>
+                <td class="title" data-label="内容">顧客側の承認フローが二段階であることを前提に、計画書のマイルストーンと受け入れ試験の日程を引き直し、関係者全員に共有する</td>
+                <td data-label="担当"><span class="empty-value">記録なし</span></td>
+                <td class="col-date" data-label="期限">2026-12-25</td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/c40e5b72" title="記録 c40e5b72d1a8… の line:22"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:22</span></a></td>
+              </tr>
+              <tr class="detail" id="w3" hidden>
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:action-13</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:22</span></a></span></dd><dt>内容</dt><dd><span class="value-line">顧客側の承認フローが二段階であることを前提に、計画書のマイルストーンと受け入れ試験の日程を引き直し、関係者全員に共有する<a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:22</span></a></span></dd><dt>担当</dt><dd><span class="empty-value">記録なし</span></dd><dt>期限</dt><dd><span class="value-line"><span class="num">2026-12-25</span><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:24</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="w4" aria-label="データ移行の対象範囲（旧システムの 2019 年以前の記録）が決まっていない の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-issue"/></svg>課題</span></td>
+                <td class="title" data-label="内容">データ移行の対象範囲（旧システムの 2019 年以前の記録）が決まっていない</td>
+                <td data-label="担当"><span class="empty-value">記録なし</span></td>
+                <td class="col-date" data-label="期限"><span class="empty-value">記録なし</span></td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:40"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:40</span></a></td>
+              </tr>
+              <tr class="detail" id="w4" hidden>
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:issue-8</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:40</span></a></span></dd><dt>内容</dt><dd><span class="value-line">データ移行の対象範囲（旧システムの 2019 年以前の記録）が決まっていない<a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:40</span></a></span></dd><dt>担当</dt><dd><span class="empty-value">記録なし</span></dd><dt>期限</dt><dd><span class="empty-value">記録なし</span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="w5" aria-label="リスク一覧を更新する の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-task"/></svg>宿題</span></td>
+                <td class="title" data-label="内容">リスク一覧を更新する<span class="multi-sep">/</span>リスク一覧と課題一覧を統合する<span class="multi-flag" title="内容の値が 2 件あります"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-multi"/></svg>値 2 件</span></td>
+                <td data-label="担当"><span class="ind"><span class="ind__ns">開発部</span><span class="ind__dot">.</span>鈴木</span></td>
+                <td class="col-date" data-label="期限">2026-12-20</td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/c40e5b72" title="記録 c40e5b72d1a8… の line:7"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="w5" aria-label="ほかに出典 1 件">+1</button></td>
+              </tr>
+              <tr class="detail" id="w5" hidden>
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:action-14</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:9</span></a></span></dd><dt>内容</dt><dd><span class="value-line">リスク一覧を更新する<a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a></span><span class="value-line">リスク一覧と課題一覧を統合する<a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a></span></dd><dt>担当</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">開発部</span><span class="ind__dot">.</span>鈴木</span><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:8</span></a></span></dd><dt>期限</dt><dd><span class="value-line"><span class="num">2026-12-20</span><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:8</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="w6" aria-label="次回定例のアジェンダを用意する の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td data-label="種類"><span class="kind"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-task"/></svg>宿題</span></td>
+                <td class="title" data-label="内容">次回定例のアジェンダを用意する</td>
+                <td data-label="担当"><span class="ind"><span class="ind__ns">B部</span><span class="ind__dot">.</span>田中</span></td>
+                <td class="col-date" data-label="期限">2026-12-15</td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:3"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></td>
+              </tr>
+              <tr class="detail" id="w6" hidden>
+                <td colspan="6">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:action-15</span></dd><dt>種類の出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></span></dd><dt>内容</dt><dd><span class="value-line">次回定例のアジェンダを用意する<a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></span></dd><dt>担当</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">B部</span><span class="ind__dot">.</span>田中</span><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></span></dd><dt>期限</dt><dd><span class="value-line"><span class="num">2026-12-15</span><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:4</span></a></span></dd></dl>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 決定事項 -->
+      <section class="card" aria-labelledby="decision-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true"><use href="#i-decision"/></svg>
+          <h2 id="decision-h">決定事項</h2><span class="count">4 件</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table" aria-labelledby="decision-h">
+            <thead>
+              <tr>
+                <th class="col-toggle sticky-col"><span class="visually-hidden">開く</span></th>
+                <th>決定内容</th>
+                <th class="col-date">日時</th>
+                <th class="col-person">決めた人</th>
+                <th class="col-source">出典</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="d1" aria-label="本番リリースを 2027 年 2 月の第 1 週に置く の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td class="title" data-label="決定内容">本番リリースを 2027 年 2 月の第 1 週に置く</td>
+                <td class="col-date" data-label="日時">2026-12-09</td>
+                <td data-label="決めた人"><span class="ind"><span class="ind__ns">先方</span><span class="ind__dot">.</span>山本</span></td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:14"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:14</span></a></td>
+              </tr>
+              <tr class="detail" id="d1" hidden>
+                <td colspan="5">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:decision-4</span></dd><dt>決定の出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:14</span></a></span></dd><dt>決定内容</dt><dd><span class="value-line">本番リリースを 2027 年 2 月の第 1 週に置く<a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:14</span></a></span></dd><dt>日時</dt><dd><span class="value-line"><span class="num">2026-12-09</span><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:15</span></a></span></dd><dt>決めた人</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">先方</span><span class="ind__dot">.</span>山本</span><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:15</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="d2" aria-label="受け入れ試験は先方の環境で行う の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td class="title" data-label="決定内容">受け入れ試験は先方の環境で行う</td>
+                <td class="col-date" data-label="日時">2026-12-04</td>
+                <td data-label="決めた人"><span class="ind"><span class="ind__ns">A部</span><span class="ind__dot">.</span>田中</span></td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:52"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:52</span></a></td>
+              </tr>
+              <tr class="detail" id="d2" hidden>
+                <td colspan="5">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:decision-3</span></dd><dt>決定の出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:52</span></a></span></dd><dt>決定内容</dt><dd><span class="value-line">受け入れ試験は先方の環境で行う<a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:52</span></a></span></dd><dt>日時</dt><dd><span class="value-line"><span class="num">2026-12-04</span><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:53</span></a></span></dd><dt>決めた人</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">A部</span><span class="ind__dot">.</span>田中</span><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:53</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="d3" aria-label="旧システムのデータは 2020 年以降の分だけを移行する の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td class="title" data-label="決定内容">旧システムのデータは 2020 年以降の分だけを移行する</td>
+                <td class="col-date" data-label="日時"><span class="empty-value">記録なし</span></td>
+                <td data-label="決めた人"><span class="ind"><span class="ind__ns">開発部</span><span class="ind__dot">.</span>鈴木</span></td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/c40e5b72" title="記録 c40e5b72d1a8… の line:30"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:30</span></a></td>
+              </tr>
+              <tr class="detail" id="d3" hidden>
+                <td colspan="5">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:decision-2</span></dd><dt>決定の出典</dt><dd><span class="value-line"><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:30</span></a></span></dd><dt>決定内容</dt><dd><span class="value-line">旧システムのデータは 2020 年以降の分だけを移行する<a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:30</span></a></span></dd><dt>日時</dt><dd><span class="empty-value">記録なし</span></dd><dt>決めた人</dt><dd><span class="value-line"><span class="ind"><span class="ind__ns">開発部</span><span class="ind__dot">.</span>鈴木</span><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:31</span></a></span></dd></dl>
+                </td>
+              </tr>
+              <tr>
+                <td class="col-toggle sticky-col"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="d4" aria-label="週次定例を木曜 10:00 に移す の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+                <td class="title" data-label="決定内容">週次定例を木曜 10:00 に移す</td>
+                <td class="col-date" data-label="日時">2026-11-27</td>
+                <td data-label="決めた人"><span class="empty-value">記録なし</span></td>
+                <td class="col-source" data-label="出典"><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:2"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:2</span></a></td>
+              </tr>
+              <tr class="detail" id="d4" hidden>
+                <td colspan="5">
+                  <dl class="fields"><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:pj:decision-1</span></dd><dt>決定の出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:2</span></a></span></dd><dt>決定内容</dt><dd><span class="value-line">週次定例を木曜 10:00 に移す<a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:2</span></a></span></dd><dt>日時</dt><dd><span class="value-line"><span class="num">2026-11-27</span><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:3</span></a></span></dd><dt>決めた人</dt><dd><span class="empty-value">記録なし</span></dd></dl>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 関係者 -->
+      <section class="card" aria-labelledby="people-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg>
+          <h2 id="people-h">関係者</h2><span class="count">9 件</span>
+        </div>
+        <div class="split">
+          <section aria-labelledby="people-person">
+            <h3 class="subhead" id="people-person"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-person"/></svg>人<span class="num">6</span></h3>
+            <ul class="list">
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp1" aria-label="A部.田中 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">A部</span><span class="ind__dot">.</span>田中</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:8"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:8</span></a></div><dl class="fields list__detail" id="sp1" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:A%E9%83%A8:%E7%94%B0%E4%B8%AD</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:8</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp2" aria-label="B部.田中 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">B部</span><span class="ind__dot">.</span>田中</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:5"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:5</span></a></div><dl class="fields list__detail" id="sp2" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:B%E9%83%A8:%E7%94%B0%E4%B8%AD</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:5</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp3" aria-label="営業部.田中 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:11"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:11</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="sp3" aria-label="ほかに出典 1 件">+1</button></div><dl class="fields list__detail" id="sp3" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E5%96%B6%E6%A5%AD%E9%83%A8:%E7%94%B0%E4%B8%AD</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:11</span></a><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:20</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp4" aria-label="基盤チーム.佐藤 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">基盤チーム</span><span class="ind__dot">.</span>佐藤</span></span><a class="source" href="/records/8b71d0aa" title="記録 8b71d0aa9f3e… の line:6"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:6</span></a></div><dl class="fields list__detail" id="sp4" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E5%9F%BA%E7%9B%A4%E3%83%81%E3%83%BC%E3%83%A0:%E4%BD%90%E8%97%A4</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/8b71d0aa"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:6</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp5" aria-label="開発部.鈴木 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">開発部</span><span class="ind__dot">.</span>鈴木</span></span><a class="source" href="/records/c40e5b72" title="記録 c40e5b72d1a8… の line:7"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a></div><dl class="fields list__detail" id="sp5" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E9%96%8B%E7%99%BA%E9%83%A8:%E9%88%B4%E6%9C%A8</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/c40e5b72"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>c40e5b72<span class="source__loc">· line:7</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="sp6" aria-label="先方.山本 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">先方</span><span class="ind__dot">.</span>山本</span></span><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></div><dl class="fields list__detail" id="sp6" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E5%85%88%E6%96%B9:%E5%B1%B1%E6%9C%AC</span></dd><dt>出典</dt><dd><span class="source-none"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>記録なし</span></dd></dl></li>
+            </ul>
+          </section>
+          <section aria-labelledby="people-org">
+            <h3 class="subhead" id="people-org"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-org"/></svg>組織<span class="num">3</span></h3>
+            <ul class="list">
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="so1" aria-label="取引先.株式会社サンプル の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">取引先</span><span class="ind__dot">.</span>株式会社サンプル</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:1"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></div><dl class="fields list__detail" id="so1" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E5%8F%96%E5%BC%95%E5%85%88:%E6%A0%AA%E5%BC%8F%E4%BC%9A%E7%A4%BE%E3%82%B5%E3%83%B3%E3%83%97%E3%83%AB</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="so2" aria-label="社内.A部 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">社内</span><span class="ind__dot">.</span>A部</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:2"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:2</span></a></div><dl class="fields list__detail" id="so2" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E7%A4%BE%E5%86%85:A%E9%83%A8</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:2</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="so3" aria-label="社内.B部 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">社内</span><span class="ind__dot">.</span>B部</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:1"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></div><dl class="fields list__detail" id="so3" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E7%A4%BE%E5%86%85:B%E9%83%A8</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></span></dd></dl></li>
+            </ul>
+          </section>
+        </div>
+      </section>
+    </div>
+
+    <aside class="stack">
+      <!-- 記録の全文検索 -->
+      <section class="card" aria-labelledby="search-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <h2 id="search-h">記録の全文検索</h2>
+        </div>
+        <div class="card__body">
+          <form class="search" id="record-search">
+            <label class="label" for="record-query">検索語</label>
+            <div class="search__row">
+              <div class="field">
+                <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+                <input class="input" type="search" id="record-query" value="見積" required>
+              </div>
+              <button class="button button--primary" type="submit">検索</button>
+            </div>
+            <p class="status" id="record-search-status" role="status">検索結果 <span class="num">3</span> 件</p>
+            <ul class="hits" id="record-search-hits">
+              <li>
+                <div class="hits__head"><a class="hits__origin" href="/records/3f9a2c1e">meetings/2026-12-09-定例.md</a><span class="hits__meta">line:12 · 現行</span></div>
+                <p class="hits__text">田中さんから、見積書の改訂版を 12/18 までに先方へ送ると報告があった。単価の見直しは今回は入れない。</p>
+              </li>
+              <li>
+                <div class="hits__head"><a class="hits__origin" href="/records/c40e5b72">mail/2026-12-02-山本様-受け入れ試験について.eml</a><span class="hits__meta">line:22 · 旧版</span></div>
+                <p class="hits__text">ご提示の見積の前提として、受け入れ試験は弊社の環境で実施する想定です。環境の準備には二週間ほどかかるため、日程のご相談をさせてください。</p>
+              </li>
+              <li>
+                <div class="hits__head"><a class="hits__origin" href="/records/5d2e9f01">docs/計画書.md</a><span class="hits__meta">line:88 · 現行</span></div>
+                <p class="hits__text">見積の範囲外: 旧システムの 2019 年以前のデータの移行。</p>
+              </li>
+            </ul>
+          </form>
+        </div>
+      </section>
+
+      <!-- 型ごとの件数 -->
+      <section class="card" aria-labelledby="types-h">
+        <div class="card__head">
+          <svg class="icon" aria-hidden="true"><use href="#i-types"/></svg>
+          <h2 id="types-h">型ごとの件数</h2><span class="count">7 型</span>
+        </div>
+        <ul class="types">
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Document"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-document" aria-label="pm:Document の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Document</span></span><span class="types__count">12</span><span class="types__bar" aria-hidden="true"><span style="width: 100%"></span></span></div>
+            <ul class="list types__members" id="t-document" hidden>
+
+            </ul>
+          </li>
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Person"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-person" aria-label="pm:Person の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Person</span></span><span class="types__count">6</span><span class="types__bar" aria-hidden="true"><span style="width: 50%"></span></span></div>
+            <ul class="list types__members" id="t-person" hidden>
+
+            </ul>
+          </li>
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#ActionItem"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-actionitem" aria-label="pm:ActionItem の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:ActionItem</span></span><span class="types__count">4</span><span class="types__bar" aria-hidden="true"><span style="width: 33%"></span></span></div>
+            <ul class="list types__members" id="t-actionitem" hidden>
+
+            </ul>
+          </li>
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Decision"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-decision" aria-label="pm:Decision の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Decision</span></span><span class="types__count">4</span><span class="types__bar" aria-hidden="true"><span style="width: 33%"></span></span></div>
+            <ul class="list types__members" id="t-decision" hidden>
+
+            </ul>
+          </li>
+          <li class="is-open">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Organization"><button class="button button--quiet button--icon" type="button" aria-expanded="true" aria-controls="t-organization" aria-label="pm:Organization の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Organization</span></span><span class="types__count">3</span><span class="types__bar" aria-hidden="true"><span style="width: 25%"></span></span></div>
+            <ul class="list types__members" id="t-organization">
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-organization-1" aria-label="取引先.株式会社サンプル の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">取引先</span><span class="ind__dot">.</span>株式会社サンプル</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:1"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></div><dl class="fields list__detail" id="t-organization-1" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E5%8F%96%E5%BC%95%E5%85%88:%E6%A0%AA%E5%BC%8F%E4%BC%9A%E7%A4%BE%E3%82%B5%E3%83%B3%E3%83%97%E3%83%AB</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-organization-2" aria-label="社内.A部 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">社内</span><span class="ind__dot">.</span>A部</span></span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:2"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:2</span></a></div><dl class="fields list__detail" id="t-organization-2" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E7%A4%BE%E5%86%85:A%E9%83%A8</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/3f9a2c1e"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:2</span></a></span></dd></dl></li>
+              <li class=""><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-organization-3" aria-label="社内.B部 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">社内</span><span class="ind__dot">.</span>B部</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の line:1"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></div><dl class="fields list__detail" id="t-organization-3" hidden><dt>個体</dt><dd><span class="iri">urn:ontologic:ind:%E7%A4%BE%E5%86%85:B%E9%83%A8</span></dd><dt>出典</dt><dd><span class="value-line"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· line:1</span></a></span></dd></dl></li>
+            </ul>
+          </li>
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Meeting"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-meeting" aria-label="pm:Meeting の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Meeting</span></span><span class="types__count">3</span><span class="types__bar" aria-hidden="true"><span style="width: 25%"></span></span></div>
+            <ul class="list types__members" id="t-meeting" hidden>
+
+            </ul>
+          </li>
+          <li class="">
+            <div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Issue"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="t-issue" aria-label="pm:Issue の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Issue</span></span><span class="types__count">2</span><span class="types__bar" aria-hidden="true"><span style="width: 17%"></span></span></div>
+            <ul class="list types__members" id="t-issue" hidden>
+
+            </ul>
+          </li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+  // モック専用: 開閉の見た目だけを切り替える。同じ詳細を指すボタン（行の開閉と「+N」）はそろえて切り替える。
+  document.addEventListener("click", event => {
+    const button = event.target.closest("button[aria-expanded][aria-controls]");
+    if (!button) return;
+    const id = button.getAttribute("aria-controls");
+    const open = button.getAttribute("aria-expanded") !== "true";
+    for (const each of document.querySelectorAll(`[aria-controls="${id}"]`)) each.setAttribute("aria-expanded", String(open));
+    const target = document.getElementById(id);
+    if (target) target.hidden = !open;
+    const row = button.closest("tr, li");
+    if (row && !button.closest(".tile")) row.classList.toggle("is-open", open);
+  });
+  // モック専用: 検索の送信でページを移らない。実装は dashboard.ts の submit の処理を使う。
+  document.getElementById("record-search").addEventListener("submit", event => event.preventDefault());
+</script>
+</body>
+</html>
