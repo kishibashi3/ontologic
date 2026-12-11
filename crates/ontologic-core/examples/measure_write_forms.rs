@@ -1,5 +1,5 @@
 //! #105 (b): 事実ごとの出典の写し方による、確定 1 回分の書き込みの増分（`docs/library-api.md` §9.2）。
-//! `cargo run --release -p ontologic-core --example measure_write_forms [persist_dir]`。出力は Markdown の表。
+//! `cargo run --release -p ontologic-core --features persistent --example measure_write_forms [persist_dir]`。出力は Markdown の表。
 //!
 //! Oxigraph に、1 つのトランザクションで N 事実分のクアッドを入れる時間だけを測る（`Store` の
 //! 検査・採番・読み取りは含まない）。3 つの形を同じ件数で比べる。
