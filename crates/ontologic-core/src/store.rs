@@ -131,7 +131,7 @@ impl<B: Backend> Store<B> {
     }
 
     /// 記録の ID と全出所の対応を返す。各組は一度だけ返す。全文検索の索引の再構築に使う（`docs/library-api.md` §9.3）。
-    /// 同じ ID が複数の出所を持つとき、ID は組ごとに現れる（呼ぶ側が ID の重複を除いて `record` で原文を引く）。
+    /// 同じ ID が複数の出所を持つとき、ID は組ごとに現れる（呼ぶ側が ID の重複を除いて `record` で原文を引く）。順序は決めない。
     ///
     /// # Errors
     /// バックエンドの失敗、バックエンドが列挙に対応していないとき。
@@ -713,6 +713,8 @@ mod record_origins_tests {
         };
         let a = put("a.txt", "a")?;
         assert_eq!(put("a-alias.txt", "a")?, a);
+        // 同じ組の再登録は、組を増やさない
+        assert_eq!(put("a.txt", "a")?, a);
         let b = put("b.txt", "b")?;
         let mut got = block_on(s.record_origins())?;
         got.sort_unstable_by(|x, y| x.0.as_str().cmp(y.0.as_str()).then(x.1.cmp(&y.1)));
