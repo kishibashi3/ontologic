@@ -16,6 +16,7 @@ use crate::model::{
     Source, Term, VersionNo,
 };
 use crate::records::RecordIndex;
+use crate::view::IdentityView;
 use crate::{Error, Store};
 
 /// 述語が関数的である印の述語。語彙の事実 `(P, FUNCTIONAL, "true")` で宣言する。
@@ -31,8 +32,56 @@ pub struct Contradiction {
     pub facts: Vec<Fact>,
 }
 
-fn is_true(t: &Term) -> bool {
-    matches!(t, Term::Literal(Literal::Plain(v) | Literal::Typed { value: v, .. }) if v == "true")
+const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+
+/// 宣言の目的語が真偽のどちらか。`"true"` / `"false"` の `Plain` か `xsd:boolean` だけを宣言として読む。
+fn declared(t: &Term) -> Option<bool> {
+    let v = match t {
+        Term::Literal(Literal::Plain(v)) => v,
+        Term::Literal(Literal::Typed { value, datatype }) if datatype.as_str() == XSD_BOOLEAN => {
+            value
+        }
+        _ => return None,
+    };
+    match v.as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// 目的語の比較キー。個体を指す IRI は代表に寄せる（人が確定した接続だけ）。`Debug` の形に頼らない。
+fn term_key(t: &Term, view: &IdentityView) -> String {
+    match t {
+        Term::Iri(i) => IndividualId::from_iri(i).map_or_else(
+            || format!("i:{}", i.as_str()),
+            |id| format!("i:{}", view.representative(&id).iri().as_str()),
+        ),
+        Term::Literal(Literal::Plain(v)) => format!("p:{v}"),
+        Term::Literal(Literal::Lang { value, lang }) => format!("l:{lang}:{value}"),
+        Term::Literal(Literal::Typed { value, datatype }) => {
+            format!("t:{}:{value}", datatype.as_str())
+        }
+        Term::NoRecord => "n:".to_owned(),
+    }
+}
+
+/// 矛盾の同一性の鍵: 述語・主語の代表・食い違う目的語の集合。出典は入れない（同じ食い違いに別の出典が
+/// 増えても、同じ矛盾）。
+type ContradictionKey = (Iri, Iri, BTreeSet<String>);
+
+fn subject_rep(subject: &Iri, view: &IdentityView) -> Iri {
+    IndividualId::from_iri(subject)
+        .map_or_else(|| subject.clone(), |i| view.representative(&i).iri())
+}
+
+fn contradiction_key(facts: &[Fact], view: &IdentityView) -> Option<ContradictionKey> {
+    let first = facts.first()?;
+    Some((
+        first.predicate().clone(),
+        subject_rep(first.subject(), view),
+        facts.iter().map(|f| term_key(f.object(), view)).collect(),
+    ))
 }
 
 fn target_of(subject: &Iri) -> ConflictTarget {
@@ -66,11 +115,17 @@ impl<B: Backend> Store<B> {
                 at,
             )
             .await?;
-        let functional: BTreeSet<Iri> = decls
-            .into_iter()
-            .filter(|d| is_true(d.fact.object()))
-            .map(|d| d.fact.subject().clone())
-            .collect();
+        // 有効な宣言が `"true"` と `"false"` の両方あるときは、`"false"` を優先して関数的としない（明示の取りやめ。決定の記録 0035）
+        let mut truthy: BTreeSet<Iri> = BTreeSet::new();
+        let mut falsy: BTreeSet<Iri> = BTreeSet::new();
+        for d in decls {
+            match declared(d.fact.object()) {
+                Some(true) => truthy.insert(d.fact.subject().clone()),
+                Some(false) => falsy.insert(d.fact.subject().clone()),
+                None => false,
+            };
+        }
+        let functional: BTreeSet<Iri> = truthy.difference(&falsy).cloned().collect();
         if functional.is_empty() {
             return Ok(Vec::new());
         }
@@ -89,15 +144,14 @@ impl<B: Backend> Store<B> {
             // 代表（個体でなければ主語そのもの）→ 事実
             let mut groups: BTreeMap<Iri, Vec<Fact>> = BTreeMap::new();
             for r in rows {
-                let key = IndividualId::from_iri(r.fact.subject()).map_or_else(
-                    || r.fact.subject().clone(),
-                    |i| view.representative(&i).iri(),
-                );
-                groups.entry(key).or_default().push(r.fact);
+                groups
+                    .entry(subject_rep(r.fact.subject(), &view))
+                    .or_default()
+                    .push(r.fact);
             }
             for (subject, facts) in groups {
                 let distinct: BTreeSet<String> =
-                    facts.iter().map(|f| format!("{:?}", f.object())).collect();
+                    facts.iter().map(|f| term_key(f.object(), &view)).collect();
                 if distinct.len() > 1 {
                     out.push(Contradiction {
                         predicate: pred.clone(),
@@ -112,18 +166,24 @@ impl<B: Backend> Store<B> {
 
     /// 矛盾を `SourceContradiction` の衝突としてキューに出す。事実は変えない。最新の確定層を読む。
     ///
-    /// 同じ事実の組（`Retract` の候補の集合）の `SourceContradiction` の衝突が、`Open` でも `Resolved` でもすでに
-    /// あれば出さない。返すのは今回出した衝突の ID。候補は各事実の `Retract` で、根拠は仮（その事実自身の出典）。
-    /// 人が選んで根拠を書き足し、`resolve_conflict` のあとで提案する（衝突が開いている間は対象の確定が止まる）。
+    /// 同じ矛盾（述語・主語の代表・食い違う目的語の集合が同じ。出典は問わない）の `SourceContradiction` の衝突が、
+    /// `Open` でも `Resolved` でもすでにあれば出さない。返すのは今回出した衝突の ID。候補は各事実の `Retract` で、
+    /// 根拠は仮（その事実自身の出典）なので、人が選んで根拠を書き足して提案する。
+    ///
+    /// **この衝突は確定を止めない**（#42 の guard は同一性の衝突と接続への衝突だけ）。キューの知らせとして出す。
+    /// 食い違う目的語が増えた（集合が変わった）ときは新しい衝突が出て、古い衝突は自動では閉じない。
+    /// 衝突の対象は、個体なら `Individual`、個体でない主語ならその主語の IRI の `Fact`。
     ///
     /// # Errors
     /// バックエンドの失敗。
     pub async fn open_contradictions(&self) -> Result<Vec<ConflictId>, Error> {
-        let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+        let view = self.identity_view(None).await?;
+        let mut seen: BTreeSet<ContradictionKey> = BTreeSet::new();
         for st in [ConflictStatus::Open, ConflictStatus::Resolved] {
             for c in self.conflicts(st).await? {
                 if c.kind == ConflictKind::SourceContradiction {
-                    seen.insert(retract_keys(&c.candidates));
+                    let facts: Vec<Fact> = retracted_facts(&c.candidates);
+                    seen.extend(contradiction_key(&facts, &view));
                 }
             }
         }
@@ -137,8 +197,7 @@ impl<B: Backend> Store<B> {
                     basis: f.source().clone(),
                 })
                 .collect();
-            let key = retract_keys(&cands);
-            if seen.contains(&key) {
+            if contradiction_key(&c.facts, &view).is_some_and(|k| seen.contains(&k)) {
                 continue;
             }
             let lines = c
@@ -186,7 +245,7 @@ impl<B: Backend> Store<B> {
         let rows = self.backend().facts(&FactQuery::default(), at).await?;
         let indexed: Option<BTreeSet<RecordId>> = match index {
             Some(i) => Some(
-                i.list()
+                i.list_versions(true)
                     .map_err(|e| Error::InvalidInput(format!("索引を読めない: {e:?}")))?
                     .into_iter()
                     .map(|r| r.id)
@@ -265,14 +324,11 @@ pub struct SourceReport {
     pub location_unchecked: usize,
 }
 
-fn retract_keys(c: &[Candidate]) -> Vec<String> {
-    let mut v: Vec<String> = c
-        .iter()
+fn retracted_facts(c: &[Candidate]) -> Vec<Fact> {
+    c.iter()
         .filter_map(|x| match x {
-            Candidate::Retract { key, .. } => Some(format!("{:?}", key.fact())),
+            Candidate::Retract { key, .. } => Some(key.fact().clone()),
             _ => None,
         })
-        .collect();
-    v.sort();
-    v
+        .collect()
 }

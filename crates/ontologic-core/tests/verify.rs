@@ -275,3 +275,136 @@ fn sources_with_an_index_verify_locations_and_flag_missing_ones() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+#[test]
+fn a_contradiction_conflict_does_not_block_confirmations() {
+    block_on(async {
+        let t = setup().await;
+        let x = ind("A", "x").iri();
+        t.functional(P, "true", "p0").await;
+        let a = t.add(&x, P, plain("田中"), "p1").await;
+        t.add(&x, P, plain("佐藤"), "p2").await;
+        let ids = t.store.open_contradictions().await.unwrap();
+        assert_eq!(ids.len(), 1);
+        // 衝突が開いたままでも、事実の取り下げ・追加は確定できる（SourceContradiction は guard を付けない）
+        t.commit(vec![Candidate::Retract {
+            key: a.key(),
+            basis: t.src("p3").await,
+        }])
+        .await;
+        t.add(&x, Q, plain("別の事実"), "p4").await;
+        assert!(t.store.check_contradictions(None).await.unwrap().is_empty());
+        assert_eq!(
+            t.store.conflicts(ConflictStatus::Open).await.unwrap().len(),
+            1
+        );
+    });
+}
+
+#[test]
+fn individual_objects_are_compared_by_representative() {
+    block_on(async {
+        let t = setup().await;
+        let x = ind("A", "x").iri();
+        let (bob_a, bob_b) = (ind("A", "bob"), ind("B", "bob"));
+        t.functional(P, "true", "p0").await;
+        t.add(&x, P, Term::Iri(bob_a.iri()), "p1").await;
+        t.add(&x, P, Term::Iri(bob_b.iri()), "p2").await;
+        // 名前が同じ別の個体: つながっていないので食い違い
+        assert_eq!(t.store.check_contradictions(None).await.unwrap().len(), 1);
+        // 人が同一と確定すれば、同じ目的語として矛盾でなくなる
+        t.commit(vec![Candidate::ClaimIdentity {
+            a: bob_a,
+            b: bob_b,
+            basis: Basis::statement("同じ人").unwrap(),
+        }])
+        .await;
+        assert!(t.store.check_contradictions(None).await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn same_contradiction_with_more_sources_does_not_reopen_and_new_values_open_a_new_one() {
+    block_on(async {
+        let t = setup().await;
+        let x = ind("A", "x").iri();
+        t.functional(P, "true", "p0").await;
+        t.add(&x, P, plain("田中"), "p1").await;
+        t.add(&x, P, plain("佐藤"), "p2").await;
+        let ids = t.store.open_contradictions().await.unwrap();
+        assert_eq!(ids.len(), 1);
+        t.store
+            .resolve_conflict(
+                ids[0],
+                &t.bob,
+                Resolution {
+                    basis: Basis::statement("確認した").unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        // 田中に別の出典が増えても、同じ食い違い（述語・主語・目的語の集合が同じ）
+        t.add(&x, P, plain("田中"), "p3").await;
+        assert!(t.store.open_contradictions().await.unwrap().is_empty());
+        // 第三の値で集合が変われば、新しい衝突。古い衝突は閉じない（Resolved のまま）
+        t.add(&x, P, plain("鈴木"), "p4").await;
+        assert_eq!(t.store.open_contradictions().await.unwrap().len(), 1);
+        assert_eq!(
+            t.store
+                .conflicts(ConflictStatus::Resolved)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    });
+}
+
+#[test]
+fn a_false_declaration_wins_over_a_true_one_and_only_booleans_declare() {
+    block_on(async {
+        let t = setup().await;
+        let x = ind("A", "x").iri();
+        t.functional(P, "true", "p0").await;
+        t.add(&x, P, plain("田中"), "p1").await;
+        t.add(&x, P, plain("佐藤"), "p2").await;
+        assert_eq!(t.store.check_contradictions(None).await.unwrap().len(), 1);
+        // "true" を取り下げずに "false" を足すと、関数的としない
+        t.functional(P, "false", "p3").await;
+        assert!(t.store.check_contradictions(None).await.unwrap().is_empty());
+        // xsd:boolean 以外の型つき "true" は宣言にならない
+        t.add(
+            &Iri::new(Q).unwrap(),
+            FUNCTIONAL,
+            Term::Literal(Literal::Typed {
+                value: "true".into(),
+                datatype: Iri::new("http://www.w3.org/2001/XMLSchema#integer").unwrap(),
+            }),
+            "p4",
+        )
+        .await;
+        t.add(&x, Q, plain("a"), "p5").await;
+        t.add(&x, Q, plain("b"), "p6").await;
+        assert!(t.store.check_contradictions(None).await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn non_individual_subjects_and_no_record_are_handled() {
+    block_on(async {
+        let t = setup().await;
+        let thing = Iri::new("urn:x:thing").unwrap();
+        t.functional(P, "true", "p0").await;
+        t.add(&thing, P, plain("a"), "p1").await;
+        t.add(&thing, P, Term::NoRecord, "p2").await; // 「記録なし」と値は食い違う
+        let c = t.store.check_contradictions(None).await.unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].subject, thing);
+        t.store.open_contradictions().await.unwrap();
+        let q = t.store.conflicts(ConflictStatus::Open).await.unwrap();
+        assert_eq!(
+            q[0].target,
+            ontologic_core::backend::ConflictTarget::Fact(thing)
+        );
+    });
+}
