@@ -172,6 +172,7 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     split_rejections(&new().await).await;
     split_keeps_original_and_guards_later_writes(&new().await).await;
     split_is_atomic_at_apply(&new().await).await;
+    split_candidates_in_one_proposal(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -2120,4 +2121,85 @@ async fn split_is_atomic_at_apply<B: Backend>(c: &Ctx<B>) {
     assert_eq!(applied.change.version, VersionNo(3));
     assert_eq!(amust(c.store.splits(None)).await.len(), 1);
     assert_eq!(c.all_facts(None).await, 3);
+}
+
+/// 同じ提案の中の候補どうし: 元の個体を残さない分解と、その個体を指す ClaimIdentity は一緒に通さない。
+/// 分解どうしが同じ部分・同じ元の個体を使う形も拒む（個体が黙って一つにまとまるため）。
+async fn split_candidates_in_one_proposal<B: Backend>(c: &Ctx<B>) {
+    let (x, y, z) = (c.ind("A", "tx"), c.ind("A", "ty"), c.ind("A", "tz"));
+    let (p1, p2, p3) = (c.ind("A", "p1"), c.ind("A", "p2"), c.ind("A", "p3"));
+    let fa = c.fact(&x, "name", "x1", "p.1").await;
+    let fb = c.fact(&x, "age", "x2", "p.2").await;
+    let fc = c.fact(&y, "name", "y1", "p.3").await;
+    let fd = c.fact(&y, "age", "y2", "p.4").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(fa.clone()),
+        Candidate::AddFact(fb.clone()),
+        Candidate::AddFact(fc.clone()),
+        Candidate::AddFact(fd.clone()),
+    ])
+    .await; // v1
+    let part = |id: &IndividualId, f: &Fact| SplitPart {
+        id: id.clone(),
+        facts: vec![f.key()],
+    };
+    let split = |who: &IndividualId, parts: Vec<SplitPart>| {
+        Candidate::Split(SplitSpec {
+            individual: who.clone(),
+            parts,
+            basis: stmt("混ざっている"),
+        })
+    };
+    // (a) 同じ提案の ClaimIdentity が、分解される個体を指す（どちらの向きも）→ SplitIndividual、部分の IRI つき
+    let want = Error::SplitIndividual {
+        individual: x.clone(),
+        parts: vec![p1.clone(), p2.clone()],
+    };
+    for (a, b) in [(x.clone(), z.clone()), (p1.clone(), x.clone())] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![
+                split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+                Candidate::ClaimIdentity {
+                    a,
+                    b,
+                    basis: stmt("同一人物"),
+                },
+            ],
+        ))
+        .await;
+        ais_err(c.store.confirm(id, &c.approver()), &want).await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert!(amust(c.store.splits(None)).await.is_empty());
+    // (b) 分解どうしが同じ部分を使う / 同じ元の個体を 2 回 / 部分が別の分解の元の個体
+    let bad = [
+        vec![
+            split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+            split(&y, vec![part(&p1, &fc), part(&p3, &fd)]),
+        ],
+        vec![
+            split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+            split(&x, vec![part(&p1, &fa), part(&p3, &fb)]),
+        ],
+        vec![
+            split(&x, vec![part(&y, &fa), part(&p2, &fb)]),
+            split(&y, vec![part(&p1, &fc), part(&p3, &fd)]),
+        ],
+    ];
+    for cands in bad {
+        let r = c.store.propose(&c.alice, cands).await;
+        assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    // 重ならない分解は、1 つの提案に並べて通る
+    c.propose_confirm(vec![
+        split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+        split(
+            &y,
+            vec![part(&c.ind("A", "q1"), &fc), part(&c.ind("A", "q2"), &fd)],
+        ),
+    ])
+    .await;
+    assert_eq!(amust(c.store.splits(None)).await.len(), 2);
 }
