@@ -269,7 +269,25 @@ impl Store {
 - `open_contradictions` は `SourceContradiction` の衝突を出す。対象は、個体なら `Individual`、個体でない主語ならその主語の IRI の `Fact`。候補は各事実の `Retract`（根拠は仮: その事実自身の出典。人が選んで根拠を書き足して提案する）、根拠の説明に食い違う目的語と出典を書く。同じ矛盾（述語・主語の代表・目的語の集合）の衝突が `Open` でも `Resolved` でもすでにあれば出さない。出典が増えても同じ矛盾で、目的語の集合が変われば新しい衝突になり、古い衝突は自動では閉じない（関数的の宣言を取り下げても残る）。**この衝突は確定を止めない**（#42 の guard が付くのは同一性の衝突と接続の衝突だけ）。キューの知らせとして出し、事実の取り下げ・追加は衝突が開いたままでも確定できる（試験が通している）。同時に呼ぶ場合は未対応（§5.1 と同じ）
 - **出典の確かめ**: `Fact` は型で出典を必須にしているので、出典の無い事実は作れない。`check_sources` が確かめるのは (i) 出典の記録が登録済みか、(ii) `index` を渡したときだけ、出典の位置が索引にあるか（旧版の記録も索引にあれば確かめる）。`SourceReport.location_unchecked`（索引が無い、または記録が索引に無い）は**確かめていない**で、合格（`location_verified`）に数えない。位置が本文に実在するかは、索引の reader が作る位置（行・ページ等）との一致で見る
 - 計算量: `open_contradictions` は呼ぶたびに衝突を全部読み、`check_contradictions` は関数的な述語ごとに事実を読む。`check_sources` は全事実を読み、索引ありのときは 1 件ごとに `text_at` を引く。規模は未測定
-- 示せていない範囲: 型の適合（段 3）。矛盾・出典の確かめの規模の実測。出典の確かめを衝突として出す入口（`SourceReport` を返すだけ）。標準語彙のどの述語を関数的にするか（0035）
+- 示せていない範囲: 矛盾・出典の確かめの規模の実測。出典の確かめを衝突として出す入口（`SourceReport` を返すだけ）。標準語彙のどの述語を関数的にするか（0035）
+
+### 5.3 型の適合の検算（#12 段 3）
+
+```rust
+impl Store {
+    pub async fn check_types(&self, at: Option<VersionNo>) -> Result<Vec<TypeIssue>, Error>;
+    pub async fn type_report(&self, at: Option<VersionNo>) -> Result<TypeReport, Error>;   // 件数つき。check_types は issues だけ
+    pub async fn open_type_issues(&self) -> Result<Vec<ConflictId>, Error>;   // 最新を読む
+}
+```
+
+読み取りと衝突の出力だけで、事実は変えず、確定も止めない（決定の記録 0036）。
+
+- 述語 P の定義域 D（`rdfs:domain`）があれば、P を使う事実の主語は型 D（または D の下位）。値域 R（`rdfs:range`）があれば、目的語は型 R（または下位）。複数の宣言はすべて満たす。型は `rdf:type` の事実、上下は `rdfs:subClassOf` の事実（推移的）で読む。人が確定した接続でつながった個体の型は合わせる
+- **型が分からないものは不適合と別**: 個体に型の事実が無ければ `TypeVerdict::Unknown`（確かめられない。合格でも不適合でもない）、型があって期待と違えば `Mismatch`。値域が `xsd:` のデータ型ならリテラルのデータ型の IRI の一致だけを比べ（言語タグつき・型なしは `xsd:string`。派生型・字句の形は見ない）、`rdfs:Literal` ならどのリテラルも合格、`rdf:langString` なら言語タグつきだけ合格、データ型の値域に IRI の目的語は `Mismatch`、そのほかのクラスでリテラルなら `Mismatch`。`NoRecord` は見ない
+- **件数**: `type_report` は、照合した件数（`checked`）を、合格（`passed`）・不適合（`mismatched`）・確かめられなかった（`unknown`）に分けて返す（`checked = passed + mismatched + unknown`）。`unknown` は合格にも不適合にも数えない。`NoRecord` の目的語は照合の対象にしない（`checked` に入らない）
+- `open_type_issues` は、不適合を `TypeMismatch`、不明を `Other("型が不明")` の衝突として出す。対象は個体なら `Individual`、そうでなければ主語の IRI の `Fact`。候補は事実の `Retract`（根拠は仮。人が根拠を書き足して提案する）。同じ事実（主語・述語・目的語）の、同じ側・期待の型・種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。**確定を止めない**
+- 示せていない範囲: 規模の実測。型の事実の取り込み（LLM による抽出）。`rdfs:domain` を RDFS の推論でなく検算の規則として読むこと（0036）。同時に呼ぶ場合は未対応（§5.1 と同じ）
 
 ## 6. 読み取り
 

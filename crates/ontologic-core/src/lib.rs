@@ -11,6 +11,7 @@ mod oxigraph_backend;
 pub mod record_readers;
 pub mod records;
 mod store;
+mod type_check;
 mod verify;
 mod view;
 mod wire;
@@ -21,6 +22,7 @@ pub use identity_candidates::{IdentityCandidate, NameOptions, SharedName, name_k
 pub use issue_workflow::run_issue_workflow;
 pub use oxigraph_backend::OxigraphBackend;
 pub use store::{ConflictPolicy, PolicyOutcome, Store};
+pub use type_check::{Side, TypeIssue, TypeReport, TypeVerdict};
 pub use verify::{Contradiction, FUNCTIONAL, SourceReport};
 pub use view::{IdentityLink, IdentityView, Resolution, StoredFact};
 
