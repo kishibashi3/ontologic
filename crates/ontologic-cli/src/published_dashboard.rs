@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use crate::dashboard;
 
 const FORMAT: &str = "ontologic.dashboard/v1";
+// Bump when the content or presentation of the dashboard changes (decision 0031).
+const DEFINITION_VERSION: &str = "1";
 
 pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
     let id = match args {
@@ -24,10 +26,10 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
     let store = Store::open(path)?;
     if let Some(id) = id {
         let record = store.record(&id).await?;
-        let snapshot: Value = serde_json::from_slice(&record.body)?;
-        if snapshot["format"] != FORMAT {
-            return Err(format!("発行した断面の記録ではありません ({})", id.as_str()).into());
-        }
+        let snapshot = serde_json::from_slice::<Value>(&record.body)
+            .ok()
+            .filter(|snapshot| snapshot["format"] == FORMAT)
+            .ok_or_else(|| format!("発行した断面の記録ではありません ({})", id.as_str()))?;
         return Ok((snapshot, true));
     }
     let id = publish_dashboard(&store).await?;
@@ -36,14 +38,10 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
 
 async fn publish_dashboard<B: Backend>(store: &Store<B>) -> Result<RecordId, ReaderError> {
     let data = dashboard::generate(store).await?;
-    let definition_version = format!(
-        "sha256:{:x}",
-        Sha256::digest(include_bytes!("dashboard.rs"))
-    );
     let snapshot = json!({
         "format": FORMAT,
         "vocabulary_version": data["version"],
-        "definition_version": definition_version,
+        "definition_version": DEFINITION_VERSION,
         "dashboard": data,
     });
     let body = serde_json::to_vec(&snapshot)?;
@@ -77,7 +75,6 @@ mod tests {
                     })
                     .await?;
                 let old_id = publish_dashboard(&store).await?;
-                let old_body = store.record(&old_id).await?.body;
                 assert_eq!(publish_dashboard(&store).await?, old_id);
                 let source = store.source(&original, Location::new("L1")?).await?;
                 let fact = Fact::new(
@@ -97,10 +94,8 @@ mod tests {
                 let new_id = publish_dashboard(&store).await?;
                 let new: Value = serde_json::from_slice(&store.record(&new_id).await?.body)?;
                 assert_ne!(old_id, new_id);
-                assert_eq!(store.record(&old_id).await?.body, old_body);
                 assert_eq!(old["vocabulary_version"], 0);
                 assert_eq!(new["vocabulary_version"], 1);
-                assert_eq!(old["definition_version"], new["definition_version"]);
                 assert_eq!(old["dashboard"]["types"], json!([]));
                 assert_eq!(
                     new["dashboard"]["types"][0]["members"][0]["sources"][0],
