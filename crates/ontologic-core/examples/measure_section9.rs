@@ -116,12 +116,22 @@ fn main() {
         println!("| {n} | {} | {} |", f(&m), f(&p));
     }
 
-    println!("\n## §9.3 facts_by_source（ms、確定層の件数別、永続、{RUNS} 回の中央値）\n");
+    println!(
+        "\n## §9.3 facts_by_source（ms、確定層の件数別、永続、{RUNS} 記録の中央値 [最小–最大]）\n"
+    );
     println!("| 確定件数 | 1 記録・1 位置 | 1 記録全体 |\n|---|---|---|");
     // TOTALS=1000000 のようにカンマ区切りで確定件数を指定できる（既定は 10,000 と 100,000）。
     let totals: Vec<usize> = std::env::var("TOTALS").map_or_else(
         |_| vec![10_000, 100_000],
-        |v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+        |v| {
+            v.split(',')
+                .map(|x| {
+                    x.trim()
+                        .parse()
+                        .expect("TOTALS は数のカンマ区切り（桁区切りの , は使えない）")
+                })
+                .collect()
+        },
     );
     for total in totals {
         block_on(async {
@@ -159,7 +169,7 @@ fn main() {
             println!("| {total} | {} | {} |", mm(&a), mm(&b));
             eprintln!("loadavg {total}: {}", loadavg());
             drop(s);
-            // §9.1 (3) 再起動後の読み取り: 開き直し・最新の版・全件の読み取りの時間（1 回）。
+            // §9.1 (3) 再起動後の読み取り: 開き直しの時間と全件の読み取りの時間（版の読み取りの時間は測っていない）。
             // 開き直しの open を 3 回測る（open → version → drop）。最後の 1 回だけ facts 全件も測る。
             let mut opens = vec![];
             for _ in 0..3 {
