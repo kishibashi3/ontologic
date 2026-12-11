@@ -1452,6 +1452,14 @@ async fn export_type_change_facts_are_separate_nodes<B: Backend>(c: &Ctx<B>) {
             s,
         )
     };
+    let f0 = mk("old", c.src("r1", "p.0").await);
+    c.propose_confirm(vec![Candidate::ChangeType(TypeChange {
+        type_id: t.clone(),
+        add: vec![f0.clone()],
+        retract: vec![],
+        basis: c.src("r1", "p.0").await,
+    })])
+    .await;
     let f1 = mk("assignee", c.src("r1", "p.1").await);
     let f2 = mk("owner", c.src("r2", "p.2").await);
     amust(c.store.propose(
@@ -1459,7 +1467,7 @@ async fn export_type_change_facts_are_separate_nodes<B: Backend>(c: &Ctx<B>) {
         vec![Candidate::ChangeType(TypeChange {
             type_id: t,
             add: vec![f1, f2],
-            retract: vec![],
+            retract: vec![f0.key()],
             basis: c.src("r1", "p.1").await,
         })],
     ))
@@ -1490,5 +1498,37 @@ async fn export_type_change_facts_are_separate_nodes<B: Backend>(c: &Ctx<B>) {
             .map(|q| must(q).object)
             .collect();
         assert_eq!(objs.len(), 1, "{node}");
+    }
+    // c:{k} は ProposedTypeChange の型を持つ
+    let tc = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedTypeChange")).as_ref().into()),
+            None,
+        )
+        .count();
+    assert_eq!(tc, 1);
+    // 取り下げ側の r:{j} にも proposedBy・proposalState がある
+    let rs: Vec<_> = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedRetraction")).as_ref().into()),
+            None,
+        )
+        .map(|q| must(q).subject)
+        .collect();
+    assert_eq!(rs.len(), 1);
+    for p in ["proposedBy", "proposalState"] {
+        let c = g
+            .quads_for_pattern(
+                Some(rs[0].as_ref()),
+                Some(n(format!("{EX}{p}")).as_ref()),
+                None,
+                None,
+            )
+            .count();
+        assert_eq!(c, 1, "{p}");
     }
 }

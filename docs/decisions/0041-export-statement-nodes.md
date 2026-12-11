@@ -29,7 +29,7 @@
 
 構想書 §8 第 3 項（出典のない事実は入れられない）を形式の側で守るため、断定を出さない `rdf:Statement` を使う。事実ごとに出典を持つ点は #4 の決定のとおり。
 
-- 層は型で区別する: 確定層の行は `ConfirmedFact`、提案層（`Open` だけ）は `ProposedFact`・`ProposedRetraction`・`ProposedIdentityClaim`・`ProposedIdentityRevoke`。提案層のノードは `urn:ontologic:e:proposal:<N>/c:<k>` で、確定層の `row:<id>` と別。`proposal`・`proposedBy`・`proposalState` を付ける。TriG・N-Quads は名前つきグラフ `urn:ontologic:layer:confirmed`・`layer:proposed` にも分ける。提案層は断定の三つ組をどの形式にも出さない
+- 層は型で区別する: 確定層の行は `ConfirmedFact`、提案層（`Open` だけ）は `ProposedFact`・`ProposedRetraction`・`ProposedIdentityClaim`・`ProposedIdentityRevoke`、`ChangeType` の入れ物の `c:<k>` は `ProposedTypeChange`。提案層のノードは `urn:ontologic:e:proposal:<N>/c:<k>` で、確定層の `row:<id>` と別。`proposal`・`proposedBy`・`proposalState` を付ける。TriG・N-Quads は名前つきグラフ `urn:ontologic:layer:confirmed`・`layer:proposed` にも分ける。提案層は断定の三つ組をどの形式にも出さない
 - `ConfirmedFact owl:disjointWith ProposedFact` を宣言する（型の排他だけで、同一性を導かない）
 - 接続は `IdentityLink`（`a`・`b`・`basis`・`introduced`・`revoked`）。`owl:sameAs`・`owl:FunctionalProperty`・`owl:InverseFunctionalProperty`・`owl:hasKey` は出さない。提案の段階の `ClaimIdentity` は接続にしない
 - 版を指定しない書き出しは、取り下げ済みの行と取り消した接続を含めない。文書のノード `urn:ontologic:e:export` に `asOfVersion` を書く。版を指定した書き出しと履歴には提案層を出さない（提案は版を持たない）

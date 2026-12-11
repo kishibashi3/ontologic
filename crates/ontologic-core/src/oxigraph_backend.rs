@@ -1470,6 +1470,13 @@ impl OxigraphBackend {
                     match c {
                         Candidate::AddFact(f) => stmt(&cn, f, "ProposedFact")?,
                         Candidate::ChangeType(t) => {
+                            // `c:{k}` は事実ではなく、型の変更の提案の入れ物。型を付けて、事実のノードと区別する
+                            add(
+                                g,
+                                &cn,
+                                rdf::TYPE.into_owned(),
+                                ont("ProposedTypeChange")?.into(),
+                            )?;
                             // 追加する事実ごとに別のノード（混ぜると別々の事実の主語・述語・目的語が 1 つの主張になる）
                             for (j, f) in t.add.iter().enumerate() {
                                 let fnode =
@@ -1488,6 +1495,13 @@ impl OxigraphBackend {
                                 let rn = named(&format!("{NS}e:proposal:{}/c:{k}/r:{j}", p.id.0))?;
                                 retraction(&rn, key.fact())?;
                                 add(g, &rn, ont("proposal")?, pn.clone().into())?;
+                                add(
+                                    g,
+                                    &rn,
+                                    ont("proposedBy")?,
+                                    text(p.proposed_by.as_str()).into(),
+                                )?;
+                                add(g, &rn, ont("proposalState")?, text("Open").into())?;
                             }
                         }
                         Candidate::Retract { key, .. } => {
