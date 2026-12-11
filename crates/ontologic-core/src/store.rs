@@ -343,20 +343,33 @@ impl<B: Backend> Store<B> {
         if adds.is_empty() {
             return Ok(());
         }
-        for r in self.backend.splits(None).await? {
-            if r.parts.iter().any(|(p, _)| *p == r.individual) {
-                continue;
+        // 保存済みの分解に、この提案の分解（元の個体を残さないもの）を足して調べる
+        let mut splits: Vec<(IndividualId, Vec<IndividualId>)> = self
+            .backend
+            .splits(None)
+            .await?
+            .into_iter()
+            .filter(|r| !r.parts.iter().any(|(p, _)| *p == r.individual))
+            .map(|r| (r.individual, r.parts.into_iter().map(|(p, _)| p).collect()))
+            .collect();
+        for c in cands {
+            if let Candidate::Split(sp) = c
+                && !sp.parts.iter().any(|p| p.id == sp.individual)
+            {
+                splits.push((
+                    sp.individual.clone(),
+                    sp.parts.iter().map(|p| p.id.clone()).collect(),
+                ));
             }
-            let x = r.individual.iri();
+        }
+        for (individual, parts) in splits {
+            let x = individual.iri();
             let hit = adds.iter().any(|a| match a {
                 Add::Fact(f) => *f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x),
-                Add::Individual(i) => **i == r.individual,
+                Add::Individual(i) => **i == individual,
             });
             if hit {
-                return Err(Error::SplitIndividual {
-                    individual: r.individual,
-                    parts: r.parts.into_iter().map(|(p, _)| p).collect(),
-                });
+                return Err(Error::SplitIndividual { individual, parts });
             }
         }
         Ok(())
@@ -770,7 +783,42 @@ fn validate_candidates(cs: &[Candidate]) -> Result<(), Error> {
     if cs.is_empty() {
         return Err(Error::EmptyProposal);
     }
-    cs.iter().try_for_each(validate_candidate)
+    cs.iter().try_for_each(validate_candidate)?;
+    validate_splits_together(cs)
+}
+
+/// 同じ提案の中の分解どうしの検査。元の個体の重複、部分の重複、
+/// ある分解の部分が別の分解の元の個体になる形は、個体を黙って一つにまとめるので拒む。
+fn validate_splits_together(cs: &[Candidate]) -> Result<(), Error> {
+    let splits: Vec<&SplitSpec> = cs
+        .iter()
+        .filter_map(|c| match c {
+            Candidate::Split(sp) => Some(sp),
+            _ => None,
+        })
+        .collect();
+    let bad = |m: &str| Err(Error::InvalidInput(format!("分解: {m}")));
+    let mut originals = HashSet::new();
+    let mut parts = HashSet::new();
+    for sp in &splits {
+        if !originals.insert(&sp.individual) {
+            return bad("同じ提案で同じ個体を 2 回分解している");
+        }
+        for p in &sp.parts {
+            // 元の個体を部分として残すのは、その分解の中だけで許す
+            if p.id != sp.individual && !parts.insert(&p.id) {
+                return bad("別の分解と同じ部分を使っている");
+            }
+        }
+    }
+    for sp in &splits {
+        for p in &sp.parts {
+            if p.id != sp.individual && originals.contains(&p.id) {
+                return bad("部分が、同じ提案で分解される別の個体になっている");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_candidate(c: &Candidate) -> Result<(), Error> {
