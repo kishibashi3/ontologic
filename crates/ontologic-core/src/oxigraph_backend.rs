@@ -102,7 +102,8 @@ pub struct OxigraphBackend {
 }
 
 /// 閉じるときに書き込みログ（WAL）を SST へ flush する。flush しないまま閉じると、次の `open` が WAL を再生して
-/// 数秒〜数十秒かかる（#120。10 万件で約 18 秒 → flush 済みなら約 40 ms）。失敗は無視する（次の `open` が再生で回復する）。
+/// 数秒〜数十秒かかる（#120。`Store` 経由・10 万件の最初の開き直しは、修正前 約 18 秒 → 修正後 約 84 ms。oxigraph 直接の 10 万 quad では約 1 秒 → 約 50 ms。docs/backend-eval-result.md §5.6）。
+/// flush の分、drop が呼び出し元のスレッドを止める（`Store` 経由・10 万件で約 3.6 s。§5.6）。失敗は無視する（次の `open` が再生で回復する）。
 #[cfg(feature = "persistent")]
 impl Drop for OxigraphBackend {
     fn drop(&mut self) {

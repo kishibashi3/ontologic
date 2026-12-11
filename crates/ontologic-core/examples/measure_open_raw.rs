@@ -14,9 +14,10 @@ fn loadavg() -> String {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let dir = std::path::PathBuf::from(&a[1]).join(format!("raw-{}", std::process::id()));
-    let total: usize = a[2].parse().expect("n");
-    let flush = a[3] == "1";
+    let dir = std::path::PathBuf::from(a.get(1).expect("dir"))
+        .join(format!("raw-{}", std::process::id()));
+    let total: usize = a.get(2).expect("n").parse().expect("n");
+    let flush = a.get(3).expect("flush") == "1";
     let reopens: usize = a.get(4).map_or(4, |x| x.parse().expect("k"));
     let _ = std::fs::remove_dir_all(&dir);
     let s = Store::open(&dir).expect("open");
