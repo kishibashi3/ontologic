@@ -130,6 +130,15 @@ impl<B: Backend> Store<B> {
             .ok_or_else(|| Error::NotFound(format!("記録 {}", id.as_str())))
     }
 
+    /// 記録の ID と全出所の対応を返す。各組は一度だけ返す。全文検索の索引の再構築に使う（`docs/library-api.md` §9.3）。
+    /// 同じ ID が複数の出所を持つとき、ID は組ごとに現れる（呼ぶ側が ID の重複を除いて `record` で原文を引く）。
+    ///
+    /// # Errors
+    /// バックエンドの失敗、バックエンドが列挙に対応していないとき。
+    pub async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, Error> {
+        Ok(self.backend.record_origins().await?)
+    }
+
     /// 出典を発行する。記録が未登録なら `UnknownRecord`。`Source` の値は「この記録は登録されている」証拠になる。
     ///
     /// # Errors
@@ -684,4 +693,36 @@ fn build_change_set(
         }
     }
     cs
+}
+
+#[cfg(test)]
+mod record_origins_tests {
+    use super::*;
+    use crate::backend::NewRecord;
+    use crate::conformance::block_on;
+
+    #[test]
+    fn record_origins_lists_each_pair_once() -> Result<(), Error> {
+        let s = Store::in_memory()?;
+        let put = |origin: &str, body: &str| {
+            block_on(s.register_record(NewRecord {
+                body: body.as_bytes().to_vec(),
+                origin: origin.into(),
+                content_hash: format!("h-{body}"),
+            }))
+        };
+        let a = put("a.txt", "a")?;
+        assert_eq!(put("a-alias.txt", "a")?, a);
+        let b = put("b.txt", "b")?;
+        let mut got = block_on(s.record_origins())?;
+        got.sort_unstable_by(|x, y| x.0.as_str().cmp(y.0.as_str()).then(x.1.cmp(&y.1)));
+        let mut want = vec![
+            (a.clone(), "a-alias.txt".to_string()),
+            (a, "a.txt".to_string()),
+            (b, "b.txt".to_string()),
+        ];
+        want.sort_unstable_by(|x, y| x.0.as_str().cmp(y.0.as_str()).then(x.1.cmp(&y.1)));
+        assert_eq!(got, want);
+        Ok(())
+    }
 }
