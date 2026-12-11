@@ -1,6 +1,7 @@
 //! ontologic のコマンドライン。
 
 mod dashboard;
+mod published_dashboard;
 mod records;
 mod standard_vocabulary;
 mod web;
@@ -42,12 +43,18 @@ fn main() -> ExitCode {
         };
     }
     if let Some((command, rest)) = args.split_first()
-        && command == "record"
+        && matches!(command.as_str(), "record" | "view")
     {
         let result = tokio::runtime::Builder::new_current_thread()
             .build()
             .map_err(Into::into)
-            .and_then(|runtime| runtime.block_on(records::run(rest)));
+            .and_then(|runtime| {
+                if command == "view" {
+                    runtime.block_on(published_dashboard::run(rest))
+                } else {
+                    runtime.block_on(records::run(rest))
+                }
+            });
         return match result {
             Ok((output, complete)) => {
                 println!("{output}");
