@@ -4,13 +4,13 @@
 //! 個体の型は `rdf:type` の事実、クラスの上下は `rdfs:subClassOf` の事実で読む。確定層だけを読み、事実は変えない。
 //! 打ち切り・サンプリングは入れない（決定の記録 0033）。型の判断は決定の記録 0036。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::backend::{
     Backend, ConflictKind, ConflictStatus, ConflictTarget, FactQuery, NewConflict,
 };
 use crate::model::{
-    Basis, Candidate, ConflictId, Fact, IndividualId, Iri, Literal, Term, VersionNo,
+    Basis, Candidate, ConflictId, Fact, FactKey, IndividualId, Iri, Literal, Term, VersionNo,
 };
 use crate::verify::{subject_rep, term_key};
 use crate::view::IdentityView;
@@ -216,14 +216,22 @@ impl<B: Backend> Store<B> {
     /// 型の適合の結果を衝突としてキューに出す。事実は変えず、確定を止めない。最新を読む。
     ///
     /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語。出典は問わない）の、
-    /// 同じ側・同じ期待の型・同じ種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。候補は、出典違いのすべての事実の `Retract`
+    /// 同じ側・同じ期待の型・同じ種別の衝突が、その出典の事実を候補に持って `Open` ですでにあれば出さない
+    /// （別の出典から後で来た事実は、新しい衝突として出す）。`Resolved` で閉じた衝突は、候補の事実がまだ確定層に
+    /// すべてあるとき（取り消さずに閉じた）だけ出さない。候補の一部を取り消して閉じたときは、残った事実を出す（#191）。候補は、出典違いのすべての事実の `Retract`
     /// を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
     ///
     /// # Errors
     /// バックエンドの失敗。
     pub async fn open_type_issues(&self) -> Result<Vec<ConflictId>, Error> {
         let view = self.identity_view(None).await?;
+        // すでにある衝突が受け持つ事実（出典ごと）。鍵は事実の側・期待の型・種別・三つ組と、出典。
+        // Open の衝突は、候補の事実すべてを受け持つ。Resolved の衝突は、候補の事実がまだすべて確定層にあるとき
+        // （人が「問題なし」と閉じたとき）だけ受け持つ。候補の一部が取り消されて閉じたときは、残った事実を
+        // 受け持たない（残りは型の検算の候補に上がる。#191）。
         let mut seen: BTreeSet<String> = BTreeSet::new();
+        // 確定層の事実。Resolved の型の衝突があるときだけ読む。
+        let mut alive: Option<HashSet<FactKey>> = None;
         for st in [ConflictStatus::Open, ConflictStatus::Resolved] {
             for c in self.conflicts(st).await? {
                 if !is_type_kind(&c.kind) {
@@ -233,10 +241,33 @@ impl<B: Backend> Store<B> {
                     Some(Basis::Statement(s)) => s.lines().next().unwrap_or("").to_owned(),
                     _ => continue,
                 };
-                for cand in &c.candidates {
-                    if let Candidate::Retract { key, .. } = cand {
-                        seen.insert(issue_key(&c.kind, &head, key.fact(), &view));
+                let keys: Vec<&FactKey> = c
+                    .candidates
+                    .iter()
+                    .filter_map(|cand| match cand {
+                        Candidate::Retract { key, .. } => Some(key),
+                        _ => None,
+                    })
+                    .collect();
+                if st == ConflictStatus::Resolved {
+                    if alive.is_none() {
+                        alive = Some(
+                            self.facts(&FactQuery::default(), None)
+                                .await?
+                                .into_iter()
+                                .map(|r| r.fact.key())
+                                .collect(),
+                        );
                     }
+                    if alive
+                        .as_ref()
+                        .is_some_and(|a| keys.iter().any(|k| !a.contains(*k)))
+                    {
+                        continue;
+                    }
+                }
+                for key in keys {
+                    seen.insert(source_issue_key(&c.kind, &head, key.fact(), &view));
                 }
             }
         }
@@ -247,7 +278,7 @@ impl<B: Backend> Store<B> {
         for i in self.check_types(None).await? {
             let (kind, head) = describe(&i);
             let key = issue_key(&kind, &head, &i.fact, &view);
-            if seen.contains(&key) {
+            if seen.contains(&source_issue_key(&kind, &head, &i.fact, &view)) {
                 continue;
             }
             match index.get(&key) {
@@ -336,6 +367,16 @@ fn describe(i: &TypeIssue) -> (ConflictKind, String) {
         TypeVerdict::Mismatch { .. } => (ConflictKind::TypeMismatch, head),
         TypeVerdict::Unknown => (ConflictKind::Other(UNKNOWN_KIND.to_owned()), head),
     }
+}
+
+/// `issue_key` に出典を足した鍵。すでにある衝突が、どの出典の事実を受け持つかを引く。
+fn source_issue_key(kind: &ConflictKind, head: &str, f: &Fact, view: &IdentityView) -> String {
+    format!(
+        "{}|{}|{}",
+        issue_key(kind, head, f, view),
+        f.source().record().as_str(),
+        f.source().location().as_str()
+    )
 }
 
 fn issue_key(kind: &ConflictKind, head: &str, f: &Fact, view: &IdentityView) -> String {
