@@ -271,6 +271,49 @@ mod tests {
     }
 
     #[test]
+    fn issues_show_multiple_current_fields() -> Result<(), Box<dyn Error>> {
+        tokio::runtime::Builder::new_current_thread().build()?.block_on(async {
+            let store = Store::in_memory()?;
+            let proposer = Actor::agent("test-extractor")?;
+            let approver = Approver::human(Actor::human("test-reviewer")?)?;
+            let record = store.register_record(NewRecord {
+                body: b"Issue with two titles and two assignees".to_vec(),
+                origin: "issue.txt".into(),
+                content_hash: "issue-fixture".into(),
+            }).await?;
+            let subject = Iri::new("urn:test:issue")?;
+            let mut facts = Vec::new();
+            for (line, (predicate, object)) in [
+                (RDF_TYPE, Term::Iri(Iri::new(PM_ISSUE)?)),
+                ("urn:ontologic:property:title", Term::Literal(Literal::Plain("First title".into()))),
+                ("urn:ontologic:property:title", Term::Literal(Literal::Plain("Second title".into()))),
+                ("urn:ontologic:property:assignee", Term::Literal(Literal::Plain("Alice".into()))),
+                ("urn:ontologic:property:assignee", Term::Literal(Literal::Plain("Bob".into()))),
+            ].into_iter().enumerate() {
+                let source = store.source(&record, Location::new(format!("line:{}", line + 1))?).await?;
+                facts.push(Fact::new(subject.clone(), Iri::new(predicate)?, object, source));
+            }
+            let proposal = store.propose(&proposer, facts.iter().cloned().map(Candidate::AddFact).collect()).await?;
+            store.confirm(proposal, &approver).await?;
+
+            let field = |id, line| json!({"id": id, "sources": [{"record": record.as_str(), "location": line}]});
+            let data = generate(&store).await?;
+            let issue = &data["work_items"][0];
+            assert_eq!(issue["kind"], "課題");
+            assert_eq!(issue["title"], json!([field("First title", "line:2"), field("Second title", "line:3")]));
+            assert_eq!(issue["assignee"], json!([field("Alice", "line:4"), field("Bob", "line:5")]));
+
+            let basis = store.source(&record, Location::new("line:6")?).await?;
+            let retraction = store.propose(&proposer, vec![Candidate::Retract {
+                key: facts[1].key(), basis
+            }]).await?;
+            store.confirm(retraction, &approver).await?;
+            assert_eq!(generate(&store).await?["work_items"][0]["title"], json!([field("Second title", "line:3")]));
+            Ok(())
+        })
+    }
+
+    #[test]
     fn decisions_show_confirmed_fields_and_sources() -> Result<(), Box<dyn Error>> {
         tokio::runtime::Builder::new_current_thread()
             .build()?
@@ -349,7 +392,7 @@ mod tests {
                     .await?;
                 let source = store.source(&record, Location::new("line:1")?).await?;
                 let second_source = store.source(&record, Location::new("line:2")?).await?;
-                let class = Term::Iri(Iri::new("urn:test:Task")?);
+                let class = Term::Iri(Iri::new(PM_ACTION_ITEM)?);
                 let predicate = Iri::new(RDF_TYPE)?;
                 let candidate = |i, source| {
                     Ok::<_, ontologic_core::model::ModelError>(Candidate::AddFact(Fact::new(
@@ -374,6 +417,7 @@ mod tests {
                 let payload = serde_json::to_vec(&dashboard)?;
                 let elapsed = start.elapsed();
                 assert_eq!(dashboard["types"][0]["count"], count);
+                assert_eq!(dashboard["work_items"].as_array().map(Vec::len), Some(count));
                 assert_eq!(dashboard["types"][0]["members"][0]["sources"][1]["location"], "line:2");
                 assert_eq!(dashboard["types"][0]["members"][0]["sources"][0]["record"], record.as_str());
                 assert_eq!(dashboard["proposals"], json!([]));
