@@ -38,5 +38,9 @@ required-features = ["persistent"]
 name = "measure_open_raw"
 required-features = ["persistent"]
 
+[[example]]
+name = "measure_open_parts"
+required-features = ["persistent"]
+
 [lints]
 workspace = true
