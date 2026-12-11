@@ -44,6 +44,7 @@
 .map .edge--trace { stroke: var(--color-accent-fill); stroke-dasharray: 2 4; stroke-width: 1.75; stroke-linecap: round; }
 .map .edge--later { stroke: var(--color-border-strong); stroke-dasharray: 6 4; }
 .map .edge--publish { stroke: var(--color-text-default); stroke-width: 1.75; }
+.map .edge--zone-out { stroke: var(--color-success-fill); stroke-width: 4; stroke-linecap: round; } /* 矢印 4・5 の起点。確定層の帯の右端（帯全体から出ることを示す） */
 .map .arrow { fill: var(--color-text-muted); }
 .map .arrow--main { fill: var(--color-accent-fill); }
 .map .arrow--publish { fill: var(--color-text-default); }
@@ -88,6 +89,8 @@
 .phase--slice { color: var(--color-text-default); background: var(--color-bg-surface); border-color: var(--color-border-strong); }
 .phase--later { color: var(--color-text-muted); background: var(--color-bg-subtle); border-color: var(--color-border-default); border-style: dashed; }
 .phase--open { color: var(--color-warning-text); background: var(--color-warning-bg); border-color: var(--color-warning-border); border-style: dashed; }
+.phase--source { color: var(--color-text-muted); background: var(--color-bg-surface); border-color: var(--color-accent-border); border-style: dotted; }
+.phase--cross { color: var(--color-text-default); background: var(--color-bg-surface); border-color: var(--color-border-strong); border-radius: 999px; }
 .table .col-phase { width: 112px; }
 .table .col-issue { width: 120px; }
 .table .col-layer { width: 96px; white-space: nowrap; }

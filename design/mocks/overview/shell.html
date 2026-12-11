@@ -51,7 +51,7 @@
 <div class="app app--with-source">
 <nav class="rail" aria-label="目次">
   <div class="project">
-    <button class="project__button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="projects">
+    <button class="project__button" type="button" aria-expanded="false" aria-controls="projects">
       <span class="project__name">基幹システム更新</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
       <span class="project__path">~/案件/基幹システム更新</span>
     </button>
@@ -85,24 +85,24 @@
   <td data-label="内容">見積書の改訂版を先方に送る</td>
   <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">営業本部</span>田中</span></td>
   <td class="c-date" data-label="期限"><span class="num">2026-12-18</span></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="山本 が 12-09 に確定">山本</span><span class="seal-date">12-09</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-09 に確定">山本</span><span class="seal-date" aria-hidden="true">12-09</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">55 行</span></button></td>
 </tr>
+<tr class="detail" id="w0" hidden><td colspan="7"></td></tr>
 <tr class="is-open">
   <td class="c-open"><button class="open-button" type="button" aria-expanded="true" aria-controls="w1" aria-label="移行データの文字コードを確認する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
   <td class="c-kind" data-label="種類">課題</td>
   <td data-label="内容">移行データの文字コードを確認する</td>
   <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">情報システム部</span>佐藤</span></td>
   <td class="c-date" data-label="期限"><span class="num">2026-12-17</span><a class="conflict-flag" href="#resolve"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>食い違いあり</a></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="山本 が 12-10 に確定">山本</span><span class="seal-date">12-10</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-10 に確定">山本</span><span class="seal-date" aria-hidden="true">12-10</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="true" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">41 行</span></button><span class="src-more">ほか 1 件</span></td>
 </tr>
 <tr class="detail" id="w1"><td colspan="7"><dl class="fields">
 <dt>内容</dt><dd>移行データの文字コードを確認する <button class="src" type="button" aria-expanded="true" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">41 行</span></button></dd>
 <dt>担当</dt><dd><span class="who"><span class="who__ns">情報システム部</span>佐藤</span> <button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">42 行</span></button></dd>
 <dt>期限</dt><dd><span class="num">2026-12-17</span> <button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">42 行</span></button><a class="conflict-flag" href="#resolve"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>課題管理表では 2026-12-20。問題解決で決める</a></dd>
-<dt>確定</dt><dd><span class="seal-cell"><span class="seal " aria-label="山本 が 2026-12-10 14:02 に確定">山本</span><span class="seal-date">2026-12-10 14:02</span></span><span class="muted">根拠: 定例 12-05 の 41〜42 行</span></dd>
-<dd class="detail-actions"><a href="#entity"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-eye"/></svg> この課題の頁を開く</a><a href="#history"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-undo"/></svg> 版ごとの変化</a></dd>
+<dt>確定</dt><dd><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 2026-12-10 14:02 に確定">山本</span><span class="seal-date" aria-hidden="true">2026-12-10 14:02</span></span><span class="muted">根拠: 定例 12-05 の 41〜42 行</span></dd>
 </dl></td></tr>
 <tr>
   <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w2" aria-label="帳票の出力形式を PDF に統一するかを決める の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
@@ -110,36 +110,40 @@
   <td data-label="内容">帳票の出力形式を PDF に統一するかを決める</td>
   <td class="c-person" data-label="担当"><span class="none">記録なし</span></td>
   <td class="c-date" data-label="期限"><span class="none">記録なし</span></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="高橋 が 12-11 に確定">高橋</span><span class="seal-date">12-11</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="高橋 が 12-11 に確定">高橋</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">63 行</span></button></td>
 </tr>
+<tr class="detail" id="w2" hidden><td colspan="7"></td></tr>
 <tr>
   <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w3" aria-label="テスト環境の申請書を提出する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
   <td class="c-kind" data-label="種類">宿題</td>
   <td data-label="内容">テスト環境の申請書を提出する</td>
   <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">情報システム部</span>鈴木</span></td>
   <td class="c-date" data-label="期限"><span class="num">2026-12-12</span></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date">12-11</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-10<span class="src__loc">8 行</span></button></td>
 </tr>
+<tr class="detail" id="w3" hidden><td colspan="7"></td></tr>
 <tr>
   <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w4" aria-label="旧システムの帳票 214 種のうち、移行しないものの一覧を作る。業務部門の確認を得てから、利用者へ代わりの手段を知らせる の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
   <td class="c-kind" data-label="種類">課題</td>
   <td data-label="内容">旧システムの帳票 214 種のうち、移行しないものの一覧を作る。業務部門の確認を得てから、利用者へ代わりの手段を知らせる</td>
   <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">業務部</span>高橋</span></td>
   <td class="c-date" data-label="期限"><span class="num">2026-12-24</span></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date">12-11</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>課題管理表<span class="src__loc">課題 E12</span></button><span class="src-more">ほか 2 件</span></td>
 </tr>
+<tr class="detail" id="w4" hidden><td colspan="7"></td></tr>
 <tr>
   <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w5" aria-label="関係者一覧を更新する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
   <td class="c-kind" data-label="種類">宿題</td>
   <td data-label="内容">関係者一覧を更新する</td>
   <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">PMO</span>山本</span></td>
   <td class="c-date" data-label="期限"><span class="num">2026-12-15</span></td>
-  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal " aria-label="高橋 が 12-08 に確定">高橋</span><span class="seal-date">12-08</span></span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="高橋 が 12-08 に確定">高橋</span><span class="seal-date" aria-hidden="true">12-08</span></span></td>
   <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 11-28<span class="src__loc">30 行</span></button></td>
 </tr>
+<tr class="detail" id="w5" hidden><td colspan="7"></td></tr>
       </tbody>
     </table>
   </section>
@@ -149,12 +153,12 @@
   <div class="source-page__head">
     <span class="source-page__kicker">原文</span>
     <h2 class="source-page__title" id="sp-title">議事録/2026-12-05_定例.md</h2>
-    <button class="button button--quiet button--icon source-page__close" type="button" aria-label="原文の頁を閉じる（Esc）"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <button class="button button--quiet button--icon source-page__close" type="button" aria-label="原文のパネルを閉じる（Esc）"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
     <p class="source-page__meta"><span class="ok"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check"/></svg> 現行の版</span><span>記録 <span class="id">8b71d0aa9f3e</span></span><span>取り込み 2026-12-09 10:14</span></p>
   </div>
   <p class="source-page__cites"><span class="muted">引いている行</span><strong>41 行</strong><strong>42 行</strong></p>
   <ol class="lines" aria-label="原文 36〜45 行"><li><span>36</span><span>## 移行</span></li><li><span>37</span><span></span></li><li><span>38</span><span>- 旧システムからのデータ移行は 2 月の第 2 週に行う。</span></li><li><span>39</span><span>- 移行の手順書は情報システム部が作る。</span></li><li><span>40</span><span></span></li><li class="is-cited"><span>41</span><span>課題: 移行データの文字コードを確認する</span></li><li class="is-cited"><span>42</span><span>担当: 情報システム部 佐藤　期限: 2026-12-17</span></li><li><span>43</span><span></span></li><li><span>44</span><span>補足: 旧システムは Shift_JIS、新システムは UTF-8。</span></li><li><span>45</span><span>外字が 30 字ほどある。</span></li></ol>
-  <div class="source-page__foot"><a href="#record">全文を開く</a><a href="#facts">この記録を出典にする事実 14 件</a></div>
+  <div class="source-page__foot"><a href="#record">全文を開く</a></div>
 </aside>
 </div>
 </body>
