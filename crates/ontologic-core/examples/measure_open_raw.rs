@@ -1,5 +1,5 @@
-//! #120 の切り分け: oxigraph の RocksDB を直接使い、drop 前の flush の有無で最初の開き直しの時間が変わるかを見る。
-//! `measure_open_raw <dir> <件数> <flush: 0|1> [開き直しの回数]`。
+//! #108・#120 の切り分け: oxigraph の RocksDB を直接使い、quad の書き込み時間（`MEM=1` でメモリ内との比較）と、drop 前の flush の有無による開き直しの時間を見る。
+//! `measure_open_raw <dir> <件数> <flush: 0|1> [開き直しの回数]`。件数は 1,000 の倍数（端数は捨てる）。
 
 #![allow(clippy::expect_used, reason = "実測用の example")]
 
@@ -19,7 +19,13 @@ fn main() {
     let flush = a[3] == "1";
     let reopens: usize = a.get(4).map_or(4, |x| x.parse().expect("k"));
     let _ = std::fs::remove_dir_all(&dir);
-    let s = Store::open(&dir).expect("open");
+    let mem = std::env::var_os("MEM").is_some();
+    let s = if mem {
+        Store::new().expect("mem")
+    } else {
+        Store::open(&dir).expect("open")
+    };
+    let load = Instant::now();
     let p = NamedNode::new("urn:bench:p").expect("p");
     for chunk in 0..total / 1000 {
         let mut tx = s.start_transaction().expect("tx");
@@ -33,6 +39,14 @@ fn main() {
             ));
         }
         tx.commit().expect("commit");
+    }
+    eprintln!(
+        "load {total} quad（{}）: {:.1} ms",
+        if mem { "メモリ内" } else { "永続" },
+        load.elapsed().as_secs_f64() * 1000.0
+    );
+    if mem {
+        return;
     }
     let t = Instant::now();
     if flush {
