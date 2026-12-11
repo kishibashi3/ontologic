@@ -299,7 +299,8 @@ mod tests {
                 let store = Store::open(&path)?;
                 RecordIndex::open(state.0.join("records.sqlite3"))?
                     .rebuild(&store, &RecordReaders::default())
-                    .await?;
+                    .await
+                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
                 drop(store);
                 let fresh = search().await?;
                 assert_eq!(fresh["stale"], false);
