@@ -8,11 +8,19 @@ interface Item {
   sources: Source[];
 }
 
+interface WorkItem extends Item {
+  kind: string;
+  title: Item[];
+  assignee: Item[];
+  due: Item[];
+}
+
 interface Dashboard {
   version: number | null;
   types: { class: string; count: number; members: Item[] }[];
   proposals: Item[];
   problems: Item[];
+  work_items: WorkItem[];
 }
 
 function renderItems(items: Item[]): HTMLUListElement {
@@ -49,6 +57,45 @@ function group(label: string, count: number, items: Item[]): HTMLElement {
   return details;
 }
 
+function renderWorkItems(items: WorkItem[]): HTMLElement {
+  const section = document.createElement("section");
+  const heading = document.createElement("h2");
+  heading.textContent = "課題・宿題";
+  section.append(heading);
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "確定した課題・宿題はありません。";
+    section.append(empty);
+  }
+  for (const item of items) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = item.kind + " ・ " + (item.title.map(({ id }) => id).join(" / ") || item.id);
+    details.append(summary);
+    details.addEventListener("toggle", () => {
+      if (!details.open || details.childElementCount > 1) return;
+      const fields = document.createElement("dl");
+      const entries: [string, Item[]][] = [
+        ["種類の出典", [item]],
+        ["内容", item.title],
+        ["担当", item.assignee],
+        ["期限", item.due],
+      ];
+      for (const [label, values] of entries) {
+        const term = document.createElement("dt");
+        term.textContent = label;
+        const definition = document.createElement("dd");
+        if (values.length) definition.append(renderItems(values));
+        else definition.textContent = "記録なし";
+        fields.append(term, definition);
+      }
+      details.append(fields);
+    });
+    section.append(details);
+  }
+  return section;
+}
+
 async function refresh(): Promise<void> {
   const status = document.querySelector("#empty-state");
   const content = document.querySelector("#dashboard");
@@ -69,6 +116,7 @@ async function refresh(): Promise<void> {
       group("未確定の提案", data.proposals.length, data.proposals),
       group("未解決の問題", data.problems.length, data.problems),
     );
+    content.append(renderWorkItems(data.work_items));
     const title = document.createElement("h2");
     title.textContent = "型ごとの件数";
     content.append(title);

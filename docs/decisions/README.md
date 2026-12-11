@@ -69,6 +69,7 @@
 | [0025](0025-standard-vocabulary-recovery.md) | 標準語彙の提案の回復 | 採用 |
 | [0026](0026-record-version-visibility.md) | 記録一覧と全文検索の版 | 採用 |
 | [0027](0027-live-dashboard.md) | 案件ダッシュボードのライブ生成 | 採用 |
+| [0028](0028-live-work-items.md) | 課題・宿題の断面 | 採用 |
 
 ---
 

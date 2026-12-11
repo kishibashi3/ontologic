@@ -3,14 +3,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use ontologic_core::{
     Error, Store,
     backend::{Backend, ConflictStatus, FactQuery, ProposalState},
-    model::{Basis, Candidate, Iri, Source, Term},
+    model::{Basis, Candidate, Iri, Literal, Source, Term},
 };
 use serde_json::{Value, json};
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
+const PM_ISSUE: &str = "https://vocab.u-biosis.com/ontologic/pm#Issue";
+const PM_ACTION_ITEM: &str = "https://vocab.u-biosis.com/ontologic/pm#ActionItem";
+
 pub(crate) fn empty() -> Value {
-    json!({"version": null, "types": [], "proposals": [], "problems": []})
+    json!({"version": null, "types": [], "proposals": [], "problems": [], "work_items": []})
 }
 
 pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Error> {
@@ -30,6 +33,53 @@ pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Erro
                 .entry(fact.subject().as_str().into())
                 .or_default()
                 .insert(source_key(fact.source()));
+        }
+    }
+    let mut work_items = Vec::new();
+    for (class, kind) in [(PM_ISSUE, "課題"), (PM_ACTION_ITEM, "宿題")] {
+        if let Some(members) = types.get(class) {
+            for (id, sources) in members {
+                let query = FactQuery {
+                    subject: Some(Iri::new(id.as_str())?),
+                    ..FactQuery::default()
+                };
+                let fields = store.facts(&query, Some(version)).await?;
+                let mut title = BTreeMap::new();
+                let mut assignee = BTreeMap::new();
+                let mut due = BTreeMap::new();
+                for row in &fields {
+                    let fact = &row.fact;
+                    let target = match fact.predicate().as_str() {
+                        "http://www.w3.org/2000/01/rdf-schema#label"
+                        | "urn:ontologic:property:title" => &mut title,
+                        "https://vocab.u-biosis.com/ontologic/pm#assignedTo"
+                        | "urn:ontologic:property:assignee" => &mut assignee,
+                        "urn:ontologic:property:due" => &mut due,
+                        _ => continue,
+                    };
+                    let value = match fact.object() {
+                        Term::Iri(iri) => iri.as_str(),
+                        Term::Literal(
+                            Literal::Plain(value)
+                            | Literal::Lang { value, .. }
+                            | Literal::Typed { value, .. },
+                        ) => value,
+                        Term::NoRecord => "記録なし",
+                    };
+                    target
+                        .entry(value)
+                        .or_insert_with(BTreeSet::new)
+                        .insert(source_key(fact.source()));
+                }
+                work_items.push(json!({
+                    "id": id,
+                    "kind": kind,
+                    "sources": source_json(sources.clone()),
+                    "title": field_json(title),
+                    "assignee": field_json(assignee),
+                    "due": field_json(due),
+                }));
+            }
         }
     }
     let types: Vec<_> = types
@@ -56,7 +106,16 @@ pub(crate) async fn generate<B: Backend>(store: &Store<B>) -> Result<Value, Erro
         .map(|conflict| item_json(conflict.id.0, &conflict.candidates, &conflict.basis))
         .collect();
 
-    Ok(json!({"version": version.0, "types": types, "proposals": proposals, "problems": problems}))
+    Ok(
+        json!({"version": version.0, "types": types, "proposals": proposals, "problems": problems, "work_items": work_items}),
+    )
+}
+
+fn field_json(values: BTreeMap<&str, BTreeSet<(&str, &str)>>) -> Vec<Value> {
+    values
+        .into_iter()
+        .map(|(value, sources)| json!({"id": value, "sources": source_json(sources)}))
+        .collect()
 }
 
 fn item_json(id: u64, candidates: &[Candidate], basis: &[Basis]) -> Value {
@@ -115,6 +174,64 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn work_items_show_confirmed_fields_and_sources() -> Result<(), Box<dyn Error>> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::in_memory()?;
+                let proposer = Actor::agent("test-extractor")?;
+                let approver = Approver::human(Actor::human("test-reviewer")?)?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: b"Submit the report".to_vec(),
+                        origin: "work-items.txt".into(),
+                        content_hash: "work-items".into(),
+                    })
+                    .await?;
+                let subject = Iri::new("urn:test:submit")?;
+                let mut candidates = Vec::new();
+                for (predicate, object, location) in [
+                    (RDF_TYPE, Term::Iri(Iri::new(PM_ACTION_ITEM)?), "line:1"),
+                    (
+                        "http://www.w3.org/2000/01/rdf-schema#label",
+                        Term::Literal(Literal::Plain("Submit the report".into())),
+                        "line:1",
+                    ),
+                    (
+                        "https://vocab.u-biosis.com/ontologic/pm#assignedTo",
+                        Term::Iri(Iri::new("urn:test:reviewer")?),
+                        "line:2",
+                    ),
+                    (
+                        "urn:ontologic:property:due",
+                        Term::Literal(Literal::Plain("2027-01-15".into())),
+                        "line:3",
+                    ),
+                ] {
+                    let source = store.source(&record, Location::new(location)?).await?;
+                    candidates.push(Candidate::AddFact(Fact::new(
+                        subject.clone(),
+                        Iri::new(predicate)?,
+                        object,
+                        source,
+                    )));
+                }
+                let proposal = store.propose(&proposer, candidates).await?;
+                assert_eq!(generate(&store).await?["work_items"], json!([]));
+                store.confirm(proposal, &approver).await?;
+                let dashboard = generate(&store).await?;
+                let item = &dashboard["work_items"][0];
+                assert_eq!(item["kind"], "宿題");
+                assert_eq!(item["title"][0]["id"], "Submit the report");
+                assert_eq!(item["assignee"][0]["id"], "urn:test:reviewer");
+                assert_eq!(item["due"][0]["id"], "2027-01-15");
+                assert_eq!(item["due"][0]["sources"][0]["record"], record.as_str());
+                assert_eq!(item["due"][0]["sources"][0]["location"], "line:3");
+                Ok(())
+            })
+    }
 
     #[test]
     fn measure_dashboard() -> Result<(), Box<dyn Error>> {
