@@ -126,36 +126,84 @@ impl<B: Backend> Store<B> {
             .map(|l| ordered(l.a, l.b))
             .collect();
 
-        let mut pairs: BTreeMap<(IndividualId, IndividualId), Vec<SharedName>> = BTreeMap::new();
-        for (key, members) in &index {
-            let m: Vec<(&IndividualId, &String)> = members.iter().collect();
+        // 組は (a の番号, b の番号, キーの番号) の並びに集めて並べ替える。個体の番号は `IndividualId` の順で、
+        // 組の順（a < b）と、組の中の名前の順（キーの順）は、`BTreeMap` に入れていた旧実装と同じ（#12 段 4。
+        // 結果は変えず、50 万組で `BTreeMap` に複製を入れる時間を省く）。
+        // 組になりうるのは、同じキーに 2 体以上いる個体だけ（それ以外は番号を付けない）。番号は `IndividualId` の順。
+        let mut ids: Vec<&IndividualId> = index
+            .values()
+            .filter(|m| m.len() >= 2)
+            .flat_map(BTreeMap::keys)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let number_of = |id: &IndividualId| -> u32 {
+            ids.binary_search(&id)
+                .map_or(u32::MAX, |n| u32::try_from(n).unwrap_or(u32::MAX))
+        };
+        // 同じ代表に寄る（接続でつながっている）かは、個体ごとに代表を 1 回だけ引いて番号にし、組の判定は番号の比べだけにする
+        // （組ごとに `identity_view` を引くと、50 万組で時間の半分以上を使った。#12 段 4）。接続が 1 本も無ければ、
+        // 代表は自分自身なので引かない。結果は同じ。
+        let rep_of: Option<Vec<u32>> = if view.links().is_empty() {
+            None
+        } else {
+            let mut rep_number: BTreeMap<IndividualId, u32> = BTreeMap::new();
+            Some(
+                ids.iter()
+                    .map(|id| {
+                        let next = u32::try_from(rep_number.len()).unwrap_or(u32::MAX);
+                        *rep_number.entry(view.representative(id)).or_insert(next)
+                    })
+                    .collect(),
+            )
+        };
+        let mut raw: Vec<(u32, u32, u32, &str, &str)> = Vec::new();
+        for (k, (_, members)) in index.iter().enumerate() {
+            if members.len() < 2 {
+                continue;
+            }
+            let k = u32::try_from(k).unwrap_or(u32::MAX);
+            let m: Vec<(u32, &String)> = members.iter().map(|(id, n)| (number_of(id), n)).collect();
             for i in 0..m.len() {
                 for j in i + 1..m.len() {
-                    let (a, a_name) = m[i];
-                    let (b, b_name) = m[j];
-                    if view.same(a, b) {
+                    let ((a, a_name), (b, b_name)) = (m[i], m[j]);
+                    if rep_of
+                        .as_ref()
+                        .is_some_and(|r| r[a as usize] == r[b as usize])
+                    {
                         continue;
                     }
-                    pairs
-                        .entry((a.clone(), b.clone()))
-                        .or_default()
-                        .push(SharedName {
-                            key: key.clone(),
-                            a_name: a_name.clone(),
-                            b_name: b_name.clone(),
-                        });
+                    raw.push((a, b, k, a_name.as_str(), b_name.as_str()));
                 }
             }
         }
-        Ok(pairs
-            .into_iter()
-            .map(|((a, b), shared)| IdentityCandidate {
-                previously_revoked: revoked_pairs.contains(&(a.clone(), b.clone())),
-                a,
-                b,
-                shared,
-            })
-            .collect())
+        raw.sort_unstable_by_key(|r| (r.0, r.1, r.2));
+        let keys: Vec<&String> = index.keys().collect();
+        let mut out: Vec<IdentityCandidate> = Vec::new();
+        let mut last: Option<(u32, u32)> = None;
+        for (a, b, k, a_name, b_name) in raw {
+            let shared = SharedName {
+                key: keys[k as usize].clone(),
+                a_name: a_name.to_owned(),
+                b_name: b_name.to_owned(),
+            };
+            if last == Some((a, b)) {
+                if let Some(c) = out.last_mut() {
+                    c.shared.push(shared);
+                }
+                continue;
+            }
+            last = Some((a, b));
+            let (ia, ib) = (ids[a as usize].clone(), ids[b as usize].clone());
+            out.push(IdentityCandidate {
+                previously_revoked: !revoked_pairs.is_empty()
+                    && revoked_pairs.contains(&(ia.clone(), ib.clone())),
+                a: ia,
+                b: ib,
+                shared: vec![shared],
+            });
+        }
+        Ok(out)
     }
 
     /// 名寄せの候補を、`Identity` の衝突としてキューに出す。接続は作らない。

@@ -149,16 +149,16 @@ fn main() {
         }
     }
 
-    println!("\n## 衝突を出す `open_identity_candidates`（k 件の衝突、ms、1 回、メモリ内）\n");
-    println!("| 衝突の件数 k | 時間 | 1 件あたり | loadavg |\n|---|---|---|---|");
-    for k in [100usize, 400, 1600] {
-        // k 組になるよう、2 体ずつ同名の個体を 2k 体作る
-        let s = build(2 * k, &|i| format!("n{}", i / 2));
+    println!("\n## 衝突を出す `open_identity_candidates`（m 件の衝突、ms、1 回、メモリ内）\n");
+    println!("| 衝突の件数 m | 時間 | 1 件あたり | loadavg |\n|---|---|---|---|");
+    for m in [100usize, 400, 1600] {
+        // m 組になるよう、2 体ずつ同名の個体を 2m 体作る
+        let s = build(2 * m, &|i| format!("n{}", i / 2));
         let t = Instant::now();
         let ids = block_on(s.open_identity_candidates(&NameOptions::default())).expect("open");
         let e = ms(t);
-        assert_eq!(ids.len(), k);
-        println!("| {k} | {e:.0} | {:.2} | {} |", e / k as f64, loadavg());
+        assert_eq!(ids.len(), m);
+        println!("| {m} | {e:.0} | {:.2} | {} |", e / m as f64, loadavg());
     }
     println!("\nloadavg（終了時）: {}", loadavg());
 }
