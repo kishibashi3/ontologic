@@ -1,5 +1,6 @@
 //! ontologic のコマンドライン。
 
+mod dashboard;
 mod records;
 mod standard_vocabulary;
 mod web;
