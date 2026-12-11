@@ -72,13 +72,14 @@
 | [0029](0029-live-decisions.md) | 決定事項の断面 | 採用 |
 | [0030](0030-live-stakeholders.md) | 関係者の表示名と出典 | レビュー中 |
 | [0031](0031-published-dashboard.md) | 発行した案件ダッシュボードの記録と版 | 採用 |
-| [0032](0032-default-backend-oxigraph.md) | 既定バックエンドは Oxigraph、出典の位置は事実ごとに持つ | 採用 |
+| [0032](0032-default-backend-oxigraph.md) | 既定バックエンドは Oxigraph、出典の位置は事実ごとに持つ | 採用（写し方は 0039 で改めた） |
 | [0033](0033-goal-best-ontology-pm.md) | プロジェクトの目標と方法の核 | 採用 |
 | [0034](0034-llm-extraction-boundary.md) | 語彙抽出の LLM 接続、利用者のキー、出典検証 | 採用（PR #158 の merge 時点） |
 | [0035](0035-functional-predicate-declaration.md) | 「関数的」の述語の宣言の置き場所 | 採用（planner の判断。PR の merge で記録） |
 | [0036](0036-type-conformance-check.md) | 型の適合の検算の読み方 | 採用 |
 | [0037](0037-full-text-search-freshness.md) | 全文検索の鮮度 | 採用 |
 | [0038](0038-decision-editor-input-as-record.md) | アジェンダ＋決定エディタの入力の扱い | 採用 |
+| [0039](0039-row-node-storage.md) | 出典つきの事実の保存の形は行のノード | 採用 |
 | [0040](0040-record-search-freshness.md) | 記録の全文検索の反映状況 | レビュー中 |
 
 ---
