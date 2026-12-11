@@ -8,7 +8,7 @@
 //! Oxigraph は同期 API なので、各操作は `await` を挟まずに終わる（メモリ内ストア）。永続ストアで実行器を
 //! 塞がないための隔て方（`spawn_blocking` 等）は、永続化を使うときにこのアダプタの側で足す（決定の記録 0013）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -90,6 +90,9 @@ fn tail_num(iri: &str) -> u64 {
 struct Batch {
     adds: Vec<Quad>,
     dels: Vec<Quad>,
+    /// `set` で足した (主語, 述語)。`unset` が、足していない組のときに `adds` を走査しないための索引
+    /// （全件の走査を毎回すると、1 回の確定の時間が件数の 2 乗で伸びる。#101）。
+    set_keys: HashSet<(String, String)>,
 }
 
 type Props = HashMap<String, String>;
@@ -388,6 +391,8 @@ impl OxigraphBackend {
         value: impl Into<String>,
     ) -> BResult<()> {
         self.unset(b, n, name)?;
+        b.set_keys
+            .insert((n.as_str().to_string(), pred(name).as_str().to_string()));
         b.adds.push(Quad::new(
             n.clone(),
             pred(name),
@@ -400,9 +405,13 @@ impl OxigraphBackend {
     fn unset(&self, b: &mut Batch, n: &NamedNode, name: &str) -> BResult<()> {
         // 同じ書き込みの中で先に足した値は、足した列から外す
         let p = pred(name);
-        let subject: NamedOrBlankNode = n.clone().into();
-        b.adds
-            .retain(|q| !(q.subject == subject && q.predicate == p));
+        if b.set_keys
+            .remove(&(n.as_str().to_string(), p.as_str().to_string()))
+        {
+            let subject: NamedOrBlankNode = n.clone().into();
+            b.adds
+                .retain(|q| !(q.subject == subject && q.predicate == p));
+        }
         let subject_ref: NamedOrBlankNodeRef<'_> = n.into();
         for q in self.store.quads_for_pattern(
             Some(subject_ref),
@@ -1360,6 +1369,32 @@ mod tests {
                 (second, "first.txt".into()),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn unset_removes_value_set_earlier_in_same_batch() -> BResult<()> {
+        let backend = OxigraphBackend::in_memory()?;
+        let n = NamedNode::new_unchecked("urn:test:s");
+        let other = NamedNode::new_unchecked("urn:test:o");
+        let mut b = Batch::default();
+        backend.set(&mut b, &n, "active", "1")?;
+        backend.set(&mut b, &other, "active", "x")?;
+        // 同じ (主語, 述語) を足し直すと、先に足した値は外れて 1 件になる（retain の分岐）
+        backend.set(&mut b, &n, "active", "2")?;
+        let p = pred("active");
+        let mine: Vec<_> = b
+            .adds
+            .iter()
+            .filter(|q| q.subject == NamedOrBlankNode::from(n.clone()) && q.predicate == p)
+            .collect();
+        assert_eq!(mine.len(), 1);
+        // 別の主語の値は残る
+        assert_eq!(b.adds.len(), 2);
+        // unset すると足した値が消え、索引からも外れる
+        backend.unset(&mut b, &n, "active")?;
+        assert_eq!(b.adds.len(), 1);
+        assert!(b.set_keys.len() == 1);
         Ok(())
     }
 }
