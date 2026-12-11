@@ -92,6 +92,7 @@ fn numbering_and_past_reads_survive_restart() {
                 .await
                 .expect("facts")
                 .len();
+            assert!(v1_count > 0, "版 1 の事実が空では比較にならない");
             assert_eq!(store.version().await.expect("v"), VersionNo(2));
         }
         // 2 回目の起動（開き直し）: 版・過去の読み取りが残り、採番が重ならない
