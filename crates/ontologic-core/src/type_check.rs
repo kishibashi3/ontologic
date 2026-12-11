@@ -240,13 +240,40 @@ impl<B: Backend> Store<B> {
                 }
             }
         }
-        let mut out = Vec::new();
+        // 出典だけが違う同じ三つ組は 1 件の衝突にまとめる。まとめた衝突の候補は、出典違いのすべての事実の `Retract` を並べる
+        let mut groups: Vec<(String, Vec<TypeIssue>)> = Vec::new();
         for i in self.check_types(None).await? {
             let (kind, head) = describe(&i);
-            // 出典だけが違う同じ三つ組は 1 件の衝突にする。この呼び出しで出したものも鍵に足す
-            if !seen.insert(issue_key(&kind, &head, &i.fact, &view)) {
+            let key = issue_key(&kind, &head, &i.fact, &view);
+            if seen.contains(&key) {
                 continue;
             }
+            match groups.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, v)) => v.push(i),
+                None => groups.push((key, vec![i])),
+            }
+        }
+        let mut out = Vec::new();
+        for (_, issues) in groups {
+            let i = &issues[0];
+            let (kind, head) = describe(i);
+            let others: String = issues[1..]
+                .iter()
+                .map(|o| {
+                    format!(
+                        "\n同じ事実の別の出典: {} {}",
+                        o.fact.source().record().as_str(),
+                        o.fact.source().location().as_str()
+                    )
+                })
+                .collect();
+            let candidates: Vec<Candidate> = issues
+                .iter()
+                .map(|o| Candidate::Retract {
+                    key: o.fact.key(),
+                    basis: o.fact.source().clone(),
+                })
+                .collect();
             let detail = match &i.verdict {
                 TypeVerdict::Mismatch { actual } => format!(
                     "実際の型: {}",
@@ -270,12 +297,9 @@ impl<B: Backend> Store<B> {
                 self.open_conflict(NewConflict {
                     target,
                     kind,
-                    candidates: vec![Candidate::Retract {
-                        key: i.fact.key(),
-                        basis: i.fact.source().clone(),
-                    }],
+                    candidates,
                     basis: vec![Basis::statement(format!(
-                        "{head}\n事実: {} {} {:?}（出典 {} {}）\n{detail}",
+                        "{head}\n事実: {} {} {:?}（出典 {} {}）\n{detail}{others}",
                         i.fact.subject().as_str(),
                         i.fact.predicate().as_str(),
                         i.fact.object(),
