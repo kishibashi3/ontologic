@@ -335,6 +335,7 @@ pub trait Backend: Send + Sync {
     // 記録
     async fn put_record(&self, rec: NewRecord) -> Result<RecordId, BackendError>;
     async fn record(&self, id: &RecordId) -> Result<Option<Record>, BackendError>;
+    async fn record_exists(&self, id: &RecordId) -> Result<bool, BackendError>; // 本文を読まずに登録済みかだけを返す（`Store::source` が事実ごとに呼ぶ。既定は `record` で調べる。#194）
     /// 同じ記録 ID に複数の出所パスが対応する。各 (ID, パス) の組を一度ずつ返す。
     /// 出所の列挙に対応しないバックエンドはエラーを返す。
     async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, BackendError>;

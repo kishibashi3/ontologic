@@ -261,7 +261,7 @@ impl<B: Backend> Store<B> {
             let registered = if let Some(v) = known.get(&rec) {
                 *v
             } else {
-                let v = self.backend().record(&rec).await?.is_some();
+                let v = self.backend().record_exists(&rec).await?;
                 known.insert(rec.clone(), v);
                 v
             };

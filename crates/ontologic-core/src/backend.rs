@@ -346,6 +346,15 @@ pub trait Backend: Send + Sync {
         id: &RecordId,
     ) -> impl Future<Output = Result<Option<Record>, BackendError>> + Send;
 
+    /// 記録が登録済みかだけを返す。本文を読まない（`Store::source` が事実ごとに呼ぶので、
+    /// 本文が大きい記録で 2 乗にならないようにする。#194）。既定は `record` で読んで調べる。
+    fn record_exists(
+        &self,
+        id: &RecordId,
+    ) -> impl Future<Output = Result<bool, BackendError>> + Send {
+        async move { Ok(self.record(id).await?.is_some()) }
+    }
+
     /// 索引の再構築に使う記録 ID と全出所の対応。各組は一度だけ返す。
     /// 対応していないバックエンドではエラーを返す。
     fn record_origins(

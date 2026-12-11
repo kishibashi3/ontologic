@@ -144,9 +144,10 @@ impl<B: Backend> Store<B> {
     /// # Errors
     /// 記録が未登録のとき。
     pub async fn source(&self, rec: &RecordId, at: Location) -> Result<Source, Error> {
-        match self.backend.record(rec).await? {
-            Some(_) => Ok(Source::issue(rec.clone(), at)),
-            None => Err(Error::UnknownRecord(rec.clone())),
+        if self.backend.record_exists(rec).await? {
+            Ok(Source::issue(rec.clone(), at))
+        } else {
+            Err(Error::UnknownRecord(rec.clone()))
         }
     }
 
