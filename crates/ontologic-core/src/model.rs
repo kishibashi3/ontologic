@@ -175,6 +175,37 @@ impl IndividualId {
     }
 }
 
+impl IndividualId {
+    /// `iri()` の逆。`iri()` が作る形の IRI だけを個体とみなし、それ以外（語彙の項目など個体でない主語、
+    /// 正規形でない符号化）は `None`。
+    #[must_use]
+    pub fn from_iri(iri: &Iri) -> Option<Self> {
+        let rest = iri.as_str().strip_prefix("urn:ontologic:ind:")?;
+        let (ns, local) = rest.split_once(':')?;
+        let id = Self::new(Namespace::new(unpct(ns)?).ok()?, unpct(local)?).ok()?;
+        // 正規形でない符号化（余分な `%41`、小文字の 16 進など）は個体の IRI ではない
+        (id.iri() == *iri).then_some(id)
+    }
+}
+
+/// `pct` の逆。不正な符号化なら `None`。
+fn unpct(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// 英数字と `-._~` 以外をパーセント符号化する（`:` も符号化するので、区切りに使える）。
 pub(crate) fn pct(s: &str) -> String {
     use std::fmt::Write as _;
@@ -414,6 +445,30 @@ pub enum Candidate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn individual_iri_round_trips() -> Result<(), ModelError> {
+        for (ns, local) in [("A部", "田中"), ("a:b", "x/y%z"), ("n", "a b")] {
+            let id = IndividualId::new(Namespace::new(ns)?, local)?;
+            assert_eq!(IndividualId::from_iri(&id.iri()), Some(id));
+        }
+        assert_eq!(IndividualId::from_iri(&Iri::new("urn:x:a")?), None);
+        // 往復で一致しない（正規形でない）IRI は個体にしない
+        for bad in [
+            "urn:ontologic:ind:%41:u1",
+            "urn:ontologic:ind:A:%c3%a9",
+            "urn:ontologic:ind:A:%+F",
+            "urn:ontologic:ind:A:x:y",
+            "urn:ontologic:ind:A:田中",
+        ] {
+            assert_eq!(IndividualId::from_iri(&Iri::new(bad)?), None, "{bad}");
+        }
+        assert_eq!(
+            IndividualId::from_iri(&Iri::new("urn:ontologic:ind:a:%ZZ")?),
+            None
+        );
+        Ok(())
+    }
 
     fn src(rec: &str, loc: &str) -> Result<Source, ModelError> {
         Ok(Source::issue(RecordId::new(rec)?, Location::new(loc)?))
