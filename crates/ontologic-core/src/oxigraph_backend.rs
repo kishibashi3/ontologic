@@ -9,7 +9,6 @@
 //! 塞がないための隔て方（`spawn_blocking` 等）は、永続化を使うときにこのアダプタの側で足す（決定の記録 0013）。
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Mutex;
 
 use oxigraph::io::{JsonLdProfileSet, RdfFormat};
@@ -257,7 +256,7 @@ impl OxigraphBackend {
     /// # Errors
     /// 開けないとき。
     #[cfg(feature = "persistent")]
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, BackendError> {
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, BackendError> {
         Ok(OxigraphBackend {
             store: OxStore::open(path).map_err(st)?,
             write: Mutex::new(()),
