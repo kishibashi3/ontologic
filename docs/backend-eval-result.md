@@ -379,9 +379,37 @@ C1〜C3 は、目安超過（下の (3) の A の 1 回）の再現を確かめ�
 | oxigraph 直接、10 万 quad、drop 前に flush する（flush 294 ms） | 49 ms | 44〜48 ms |
 | `Store` 経由、10 万件、修正後（`Drop` で flush。開始時 load 1.56） | 84 ms | 41〜46 ms（3 回） |
 
+各行の測り方（#142）。どの行も `cargo run --release`、target は `/home/hatch/app/ontologic/target`、`systemd-run --user --scope -p MemoryMax=6G`、測定前に `pgrep cc1plus` が 0 本。ログは測定のたびの stderr で、リポジトリには置かず、数値をこの表に写した。
+
+| 行 | コマンド | 開き直し・待ち・flush |
+|---|---|---|
+| `Store` 経由・修正前 | `measure_open <dir> 100000 7`（`Drop` の flush を入れる前の commit） | 7 回、drop 後の待ち 0 秒、flush なし |
+| oxigraph 直接・flush なし | `measure_open_raw <dir> 100000 0 4` | 4 回、待ち 0 秒、flush なし |
+| oxigraph 直接・flush あり | `measure_open_raw <dir> 100000 1 4` | 4 回、待ち 0 秒、drop 前に `flush()`（294 ms） |
+| `Store` 経由・修正後 | `measure_open <dir> 100000 3` | 3 回、待ち 0 秒、`Drop` で flush |
+
+load と uptime は表の行ごとに添えた値（開始時 load）のとおり。ログの全文は残していないので、再測定は上のコマンドで行う。
+
+#### 処理ごとの時間と保存量（#142、`measure_open_parts`）
+
+`Store::open` は `OxigraphBackend::open` が `OxStore::open`（RocksDB を開く）を呼ぶだけで、記録索引の SQLite を開く処理も標準語彙の照合も、open の中では行わない。したがって open の時間は RocksDB を開く時間にほぼ等しい。実測は `Store` が書いたディレクトリを `Store::open` と oxigraph 直接の `Store::open` で交互に開いた（各 3 回、drop 後の待ち 0 秒、`Store` の drop は flush 込み）。
+
+| 件数 | 保存量 | quad 数 | `Store` の drop（flush 込み） | oxigraph 直接 open | `Store::open` | quad 数を数える `len()` |
+|---|---|---|---|---|---|---|
+| 10 万件（開始時 load 1.10、uptime 10:18） | 444 MiB | 1,007,306 | 3,582 ms | 44〜75 ms | 39〜48 ms | 約 250 ms |
+| 100 万件（開始時 load 1.03、uptime 10:19、終了時 1.29） | 2,629 MiB | 10,019,006 | 5,224 ms | 38〜150 ms | 39〜42 ms | 約 2,900 ms |
+
+コマンドは `measure_open_parts /tmp/m142 <件数> 3`（10 万件のログは `/tmp/m142-100k.log`、100 万件は `/tmp/m142-1m.log`。どちらもリポジトリには置かない）。
+
+分かったこと:
+- `Store` 経由の 10 万件は約 100 万 quad で、oxigraph 直接の測定（10 万 quad）の約 10 倍の量を書いている（1 件あたり約 10 quad）。「約 17 倍」の差は、量の差が大きな部分を占めるとみている。ただし同じ quad 数での flush なしの開き直しは測っていないので、17 倍の内訳（量の約 10 倍とその残り）は未確認。
+- 修正後の `Store::open` は、10 万件でも 100 万件でも約 40 ms で、件数に比例しない。100 万件の flush なしの最初の開き直し（修正前）は、この測定では測っていない。
+
 修正: `OxigraphBackend` の `Drop` で `flush()` を呼ぶ（失敗は無視。クラッシュ後の再生は避けられない）。測定は `examples/measure_open.rs`（`Store` 経由）と `measure_open_raw.rs`（oxigraph 直接）。
 
-示せていない範囲: 100 万件では測り直していない。#117 では 100 万件でも 29 秒だったので、件数に比例しない理由（再生量が memtable の上限で頭打ちになる可能性）は未確認。クラッシュ後の最初の開き直しは、この修正では速くならない。drop の時間（flush 分）は `Store` 経由で測っていない。
+示せていない範囲: 100 万件の「修正前」（flush なしの最初の開き直し）は測り直していない。#117 では 100 万件でも 29 秒だったので、件数に比例しない理由（再生量が memtable の上限で頭打ちになる可能性）は未確認。修正後の開き直しは 100 万件でも約 40 ms（上の表）。約 17 倍の差のうち、保存量（約 10 倍の quad）で説明できない残りは未確認。クラッシュ後の最初の開き直しは、この修正では速くならない。
+
+`Drop` の flush は呼び出し元のスレッドを止める。`Store` 経由の drop は 10 万件で約 3.6 s、100 万件で約 5.2 s（oxigraph 直接・10 万 quad は 294 ms）。いまの呼び出し元は CLI だけなので直さない。決定 0013（実行器を塞がない）に照らすと、非同期の実行器の上で `Store` を drop する呼び出し元が現れたときは、drop の flush が実行器を塞ぐ。そのときは flush を別スレッドへ出すか、明示の `close` を設ける必要がある。
 
 ### 5.7 #108: 永続の `confirm` がメモリ内の約 6 倍かかる理由
 
