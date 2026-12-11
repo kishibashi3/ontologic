@@ -66,10 +66,6 @@ pub struct SearchIndex {
     body: Field,
 }
 
-/// 注意: 索引の設定（`WithFreqs`・tokenizer）は、索引を作るときに管理ファイルへ書かれる。#127 より前に作った
-/// ディスク上の索引は `Basic`（出現回数なし）のままで、`open_in_dir` で開くと、スコアは出現回数を見ない（同点が増える）。
-/// 反映するには、索引を消して `create_in_dir` から作り直す。
-///
 /// 本文の tokenizer の名前。1〜2 文字の n-gram（小文字化）。
 /// 既定の tokenizer は語の区切りで切るため、空白で区切らない日本語がほぼ検索できない（長い連なりは索引にも入らない）。
 /// n-gram にすると、1〜2 文字の連なりが索引に入り、部分一致の検索になる（索引は大きくなる）。
@@ -136,6 +132,10 @@ impl SearchIndex {
 
     /// ディレクトリの索引を開く。管理ファイルの破損と、各ファイルのチェックサムの不一致を `Error::Index` で返す
     /// （呼び出し側は作り直す）。チェックサムの検査は全ファイルを読むので、索引が大きいと時間がかかる。
+    ///
+    /// 注意: 索引の設定（`WithFreqs`・tokenizer）は、索引を作るときに管理ファイルへ書かれる。#127 より前に作った
+    /// ディスク上の索引は `Basic`（出現回数なし）のままで、ここで開くと、スコアは出現回数を見ない（同点が増える）。
+    /// 反映するには、索引を消して `create_in_dir` から作り直す。
     ///
     /// # Errors
     /// 開けない・壊れているとき。
@@ -387,24 +387,28 @@ mod tests {
 
     #[test]
     fn search_orders_ties_by_id_across_segments() -> std::result::Result<(), Error> {
-        // 2 回 commit してセグメントを 2 つに分ける（h-b を先に、h-a を後に）。同点（本文が同じ）の結果は、
-        // セグメントの並び（DocAddress）ではなく ID の順で選ばれる。
+        // 1 回目の commit で h-b・h-a、2 回目の commit で h-c を入れ、セグメントを 2 つに分ける。同点（本文が同じ）の
+        // 結果は、セグメントの並び（DocAddress。順は実行ごとに変わる）ではなく ID の順で選ばれる。
+        // 並べ替えが無いと、どちらのセグメント順でも先頭は h-a にならず、毎回落ちる。
         let idx = SearchIndex::in_ram()?;
         let mut writer = idx
             .index
             .writer_with_num_threads::<TantivyDocument>(1, 50_000_000)
             .map_err(ix)?;
-        for id in ["h-b", "h-a"] {
-            let mut doc = TantivyDocument::default();
-            doc.add_text(idx.id, id);
-            doc.add_text(idx.body, "same text");
-            writer.add_document(doc).map_err(ix)?;
+        for batch in [&["h-b", "h-a"][..], &["h-c"][..]] {
+            for id in batch {
+                let mut doc = TantivyDocument::default();
+                doc.add_text(idx.id, id);
+                doc.add_text(idx.body, "same text");
+                writer.add_document(doc).map_err(ix)?;
+            }
             writer.commit().map_err(ix)?;
         }
         idx.reader.reload().map_err(ix)?;
         assert!(idx.reader.searcher().segment_readers().len() >= 2);
         assert_eq!(idx.search("same", 1)?, vec!["h-a"]);
         assert_eq!(idx.search("same", 2)?, vec!["h-a", "h-b"]);
+        assert_eq!(idx.search("same", 3)?, vec!["h-a", "h-b", "h-c"]);
         Ok(())
     }
 
