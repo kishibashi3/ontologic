@@ -24,6 +24,9 @@ const AGE: &str = "urn:t:age";
 fn ind(ns: &str, l: &str) -> IndividualId {
     IndividualId::new(Namespace::new(ns).unwrap(), l).unwrap()
 }
+fn plain(s: &str) -> Term {
+    Term::Literal(Literal::Plain(s.to_owned()))
+}
 fn iri(s: &str) -> Iri {
     Iri::new(s).unwrap()
 }
@@ -292,5 +295,106 @@ fn the_report_counts_unknown_apart_from_passed_and_mismatched() {
         // 語彙の無いストアは全部 0
         let bare = Store::in_memory().unwrap();
         assert_eq!(bare.type_report(None).await.unwrap().checked, 0);
+    });
+}
+
+#[test]
+fn the_same_triple_from_two_sources_opens_one_conflict() {
+    block_on(async {
+        let t = setup().await;
+        let (p, m) = (ind("A", "p"), ind("A", "m"));
+        t.typed(&p, PERSON).await;
+        t.typed(&m, MEETING).await;
+        // 同じ三つ組が出典 2 つで確定している（値域の不適合）
+        t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        assert_eq!(t.store.check_types(None).await.unwrap().len(), 2);
+        assert_eq!(t.store.open_type_issues().await.unwrap().len(), 1);
+        assert!(t.store.open_type_issues().await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn literal_ranges_and_iri_objects_for_datatype_ranges() {
+    block_on(async {
+        let t = setup().await;
+        let p = ind("A", "p");
+        t.typed(&p, PERSON).await;
+        t.add(
+            &iri("urn:t:note"),
+            RANGE,
+            Term::Iri(iri("http://www.w3.org/2000/01/rdf-schema#Literal")),
+        )
+        .await;
+        t.add(
+            &iri("urn:t:title"),
+            RANGE,
+            Term::Iri(iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#langString")),
+        )
+        .await;
+        let lang = Term::Literal(Literal::Lang {
+            value: "題".into(),
+            lang: "ja".into(),
+        });
+        // rdfs:Literal はどのリテラルも合格。IRI は不適合
+        t.add(&p.iri(), "urn:t:note", plain("メモ")).await;
+        t.add(&p.iri(), "urn:t:note", lang.clone()).await;
+        t.add(&p.iri(), "urn:t:note", Term::Iri(iri("urn:x:y")))
+            .await;
+        // rdf:langString は言語タグつきだけ合格
+        t.add(&p.iri(), "urn:t:title", lang).await;
+        t.add(&p.iri(), "urn:t:title", plain("題")).await;
+        // xsd のデータ型の値域に IRI の目的語は不適合（不明ではない）
+        t.add(&p.iri(), AGE, Term::Iri(iri("urn:x:z"))).await;
+        let issues = t.store.check_types(None).await.unwrap();
+        let on = |pred: &str| {
+            issues
+                .iter()
+                .filter(|i| i.fact.predicate().as_str() == pred)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(on("urn:t:note").len(), 1);
+        assert!(matches!(on("urn:t:note")[0].fact.object(), Term::Iri(_)));
+        assert!(matches!(
+            on("urn:t:note")[0].verdict,
+            TypeVerdict::Mismatch { .. }
+        ));
+        assert_eq!(on("urn:t:title").len(), 1);
+        assert!(matches!(
+            on("urn:t:title")[0].fact.object(),
+            Term::Literal(Literal::Plain(_))
+        ));
+        assert_eq!(on(AGE).len(), 1);
+        assert!(matches!(on(AGE)[0].verdict, TypeVerdict::Mismatch { .. }));
+    });
+}
+
+#[test]
+fn subclass_chains_cycles_multiple_ranges_and_later_vocabulary() {
+    block_on(async {
+        let t = setup().await;
+        let (p, o) = (ind("A", "p"), ind("A", "o"));
+        // 多段（Chief ⊑ Staff ⊑ Person）と循環（X ⊑ Y ⊑ X）
+        t.add(&iri("urn:t:Chief"), SUB, Term::Iri(iri(STAFF))).await;
+        t.add(&iri("urn:t:X"), SUB, Term::Iri(iri("urn:t:Y"))).await;
+        t.add(&iri("urn:t:Y"), SUB, Term::Iri(iri("urn:t:X"))).await;
+        t.typed(&p, "urn:t:Chief").await;
+        t.typed(&o, ORG).await;
+        t.add(&p.iri(), AFFIL, Term::Iri(o.iri())).await;
+        assert!(t.store.check_types(None).await.unwrap().is_empty());
+        // 1 つの述語に複数の値域: すべてを満たすこと
+        t.add(&iri(AFFIL), RANGE, Term::Iri(iri("urn:t:Registered")))
+            .await;
+        let r = t.store.check_types(None).await.unwrap();
+        assert_eq!(r.len(), 1); // 値域 Registered を満たさない
+        assert_eq!(r[0].expected.as_str(), "urn:t:Registered");
+        t.typed(&o, "urn:t:X").await; // 循環の上位でも止まる
+        let before = t.store.version().await.unwrap();
+        t.add(&o.iri(), SUB, Term::Iri(iri("urn:t:unused"))).await;
+        // 過去の版では、あとから足した型の事実・語彙を使わない
+        t.add(&iri("urn:t:X"), SUB, Term::Iri(iri("urn:t:Registered")))
+            .await;
+        assert!(t.store.check_types(None).await.unwrap().is_empty());
+        assert_eq!(t.store.check_types(Some(before)).await.unwrap().len(), 1);
     });
 }

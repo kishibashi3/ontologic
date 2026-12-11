@@ -21,6 +21,8 @@ const RDFS_DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
 const RDFS_RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
 const RDFS_SUBCLASS: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
+const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
+const RDF_LANG_STRING: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
 
 /// どちらの宣言に照らしたか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,6 +108,10 @@ impl TypeReport {
             }
         }
     }
+}
+
+fn is_literal_range(i: &Iri) -> bool {
+    matches!(i.as_str(), RDFS_LITERAL | RDF_LANG_STRING)
 }
 
 fn is_xsd(i: &Iri) -> bool {
@@ -237,7 +243,8 @@ impl<B: Backend> Store<B> {
         let mut out = Vec::new();
         for i in self.check_types(None).await? {
             let (kind, head) = describe(&i);
-            if seen.contains(&issue_key(&kind, &head, &i.fact, &view)) {
+            // 出典だけが違う同じ三つ組は 1 件の衝突にする。この呼び出しで出したものも鍵に足す
+            if !seen.insert(issue_key(&kind, &head, &i.fact, &view)) {
                 continue;
             }
             let detail = match &i.verdict {
@@ -328,10 +335,25 @@ fn range_verdict(
     view: &IdentityView,
 ) -> Option<TypeVerdict> {
     match object {
+        // `NoRecord` は呼び出し側で照合の対象から外してある（ここには来ない）
         Term::NoRecord => None,
-        Term::Iri(o) => verdict(types.get(&subject_rep(o, view)), expected),
+        Term::Iri(o) => {
+            if is_xsd(expected) || is_literal_range(expected) {
+                // IRI はデータ型の値にならない
+                return Some(TypeVerdict::Mismatch { actual: Vec::new() });
+            }
+            verdict(types.get(&subject_rep(o, view)), expected)
+        }
         Term::Literal(l) => {
-            if is_xsd(expected) {
+            if expected.as_str() == RDFS_LITERAL {
+                None // すべてのリテラルが `rdfs:Literal` の値
+            } else if expected.as_str() == RDF_LANG_STRING {
+                if matches!(l, Literal::Lang { .. }) {
+                    None
+                } else {
+                    Some(TypeVerdict::Mismatch { actual: Vec::new() })
+                }
+            } else if is_xsd(expected) {
                 let dt = match l {
                     Literal::Plain(_) | Literal::Lang { .. } => format!("{XSD}string"),
                     Literal::Typed { datatype, .. } => datatype.as_str().to_owned(),
