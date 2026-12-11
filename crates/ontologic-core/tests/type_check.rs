@@ -569,6 +569,102 @@ fn a_later_issue_closed_without_retracting_is_not_raised_again() {
     });
 }
 
+/// 事実を取り下げる（提案して確定する）。
+async fn retract(t: &T, f: &Fact) {
+    let id = t
+        .store
+        .propose(
+            &t.alice,
+            vec![Candidate::Retract {
+                key: f.key(),
+                basis: f.source().clone(),
+            }],
+        )
+        .await
+        .unwrap();
+    t.store.confirm(id, &t.bob).await.unwrap();
+}
+
+/// 限界 1（`open_type_issues` の doc comment）: 取り消さずに「問題なし」と閉じた後に、候補の 1 件が
+/// 別の理由で取り下げられると、残りが 1 回上がる。この挙動を固定する（#210）。
+#[test]
+fn limit_1_a_remaining_fact_is_raised_once_after_a_later_retraction() {
+    block_on(async {
+        let t = setup().await;
+        let (p, m) = (ind("A", "p"), ind("A", "m"));
+        t.typed(&p, PERSON).await;
+        t.typed(&m, MEETING).await;
+        let f1 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let f2 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let ids = t.store.open_type_issues().await.unwrap();
+        assert_eq!(ids.len(), 1);
+        t.store
+            .resolve_conflict(
+                ids[0],
+                &t.bob,
+                Resolution {
+                    basis: Basis::statement("問題なし").unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(t.store.open_type_issues().await.unwrap().is_empty());
+        retract(&t, &f1).await; // 別の理由で取り下げ
+        let again = t.store.open_type_issues().await.unwrap();
+        assert_eq!(again.len(), 1);
+        let q = t.store.conflicts(ConflictStatus::Open).await.unwrap();
+        let c = q.iter().find(|c| c.id == again[0]).unwrap();
+        assert_eq!(retract_keys(c), vec![f2.key()]);
+        assert!(t.store.open_type_issues().await.unwrap().is_empty()); // 1 回だけ
+    });
+}
+
+/// 限界 2: 取り下げた事実を同じ出典で足し直すと、古い `Resolved` の衝突がまた受け持ち、その事実は上がらない。
+/// この挙動を固定する（#210）。
+#[test]
+fn limit_2_a_re_added_fact_with_the_same_source_is_not_raised() {
+    block_on(async {
+        let t = setup().await;
+        let (p, m) = (ind("A", "p"), ind("A", "m"));
+        t.typed(&p, PERSON).await;
+        t.typed(&m, MEETING).await;
+        let f1 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let _f2 = t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let ids = t.store.open_type_issues().await.unwrap();
+        assert_eq!(ids.len(), 1);
+        retract(&t, &f1).await;
+        t.store
+            .resolve_conflict(
+                ids[0],
+                &t.bob,
+                Resolution {
+                    basis: Basis::statement("f1 を取り消した").unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(t.store.open_type_issues().await.unwrap().len(), 1); // f2 が上がる
+        // f1 を同じ出典で足し直す
+        let id = t
+            .store
+            .propose(&t.alice, vec![Candidate::AddFact(f1.clone())])
+            .await
+            .unwrap();
+        t.store.confirm(id, &t.bob).await.unwrap();
+        assert!(
+            t.store
+                .check_types(None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|i| i.fact == f1),
+            "足し直した f1 は検算では不適合のまま"
+        );
+        // 古い Resolved の衝突が f1 を受け持つので、上がらない（限界）
+        assert!(t.store.open_type_issues().await.unwrap().is_empty());
+    });
+}
+
 #[test]
 fn a_type_added_after_version_v_is_not_used_when_reading_v() {
     block_on(async {
