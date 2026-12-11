@@ -101,6 +101,15 @@ pub struct OxigraphBackend {
     write: Mutex<()>,
 }
 
+/// 閉じるときに書き込みログ（WAL）を SST へ flush する。flush しないまま閉じると、次の `open` が WAL を再生して
+/// 数秒〜数十秒かかる（#120。10 万件で約 18 秒 → flush 済みなら約 40 ms）。失敗は無視する（次の `open` が再生で回復する）。
+#[cfg(feature = "persistent")]
+impl Drop for OxigraphBackend {
+    fn drop(&mut self) {
+        let _ = self.store.flush();
+    }
+}
+
 // ---- 値の文字列化 ----
 
 fn ind_str(i: &IndividualId) -> String {

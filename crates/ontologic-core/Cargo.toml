@@ -30,5 +30,13 @@ required-features = ["persistent"]
 name = "measure_write_forms"
 required-features = ["persistent"]
 
+[[example]]
+name = "measure_open"
+required-features = ["persistent"]
+
+[[example]]
+name = "measure_open_raw"
+required-features = ["persistent"]
+
 [lints]
 workspace = true
