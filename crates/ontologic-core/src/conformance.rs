@@ -1,7 +1,7 @@
 //! バックエンドの適合試験（`docs/library-api.md` §7.4）。
 //!
 //! 特定のバックエンドに依らない関数として書く。`conformance(|| MyBackend::new()).await` で、`Backend` の契約
-//! 1〜9 と、`Store` が担保する不変条件（出典・分離・人の確認・衝突）を確かめる。同じ関数に、別のバックエンド
+//! 1〜10 と、`Store` が担保する不変条件（出典・分離・人の確認・衝突）を確かめる。同じ関数に、別のバックエンド
 //! （SQLite のアダプタなど）をそのまま通す。失敗は `panic!` で示す。
 //!
 //! ランタイムに依らない。バックエンドの future が `await` を挟まずに終わるなら、`block_on` で足りる。
@@ -865,6 +865,7 @@ async fn apply_contracts<B: Backend>(c: &Ctx<B>) {
         retract_facts: vec![],
         claims: vec![],
         revokes: vec![],
+        splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
@@ -1022,6 +1023,7 @@ async fn apply_rejects_unregistered_source<B: Backend + 'static>(make: &(impl Fn
         retract_facts: vec![],
         claims: vec![],
         revokes: vec![],
+        splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
