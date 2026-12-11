@@ -81,6 +81,10 @@ fn confirm_time(mk: &dyn Fn() -> S, n: usize) -> Vec<f64> {
         .collect()
 }
 
+fn loadavg() -> String {
+    std::fs::read_to_string("/proc/loadavg").map_or_else(|_| "?".into(), |x| x.trim().to_string())
+}
+
 fn main() {
     let dir = std::env::args().nth(1);
     let tmp = |tag: &str| {
@@ -147,24 +151,37 @@ fn main() {
                 b.push(t.elapsed().as_secs_f64() * 1000.0);
                 eprintln!("hits {} / {}", x.len(), y.len());
             }
-            println!("| {total} | {:.1} | {:.1} |", median(a), median(b));
+            let mm = |v: &Vec<f64>| {
+                let mn = v.iter().cloned().fold(f64::MAX, f64::min);
+                let mx = v.iter().cloned().fold(0.0, f64::max);
+                format!("{:.1} [{mn:.1}–{mx:.1}]", median(v.clone()))
+            };
+            println!("| {total} | {} | {} |", mm(&a), mm(&b));
+            eprintln!("loadavg {total}: {}", loadavg());
             drop(s);
             // §9.1 (3) 再起動後の読み取り: 開き直し・最新の版・全件の読み取りの時間（1 回）。
-            let t = Instant::now();
+            // 開き直しの open を 3 回測る（open → version → drop）。最後の 1 回だけ facts 全件も測る。
+            let mut opens = vec![];
+            for _ in 0..3 {
+                let t = Instant::now();
+                let s = Store::open(&path).expect("reopen");
+                opens.push(t.elapsed().as_secs_f64() * 1000.0);
+                let ver = s.version().await.expect("version");
+                eprintln!("reopen {total}: version {ver:?}, loadavg {}", loadavg());
+                drop(s);
+            }
+            println!("open {total}: {} ms（3 回）", mm(&opens));
             let s = Store::open(&path).expect("reopen");
-            let open_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let t = Instant::now();
-            let ver = s.version().await.expect("version");
-            let ver_ms = t.elapsed().as_secs_f64() * 1000.0;
             let t = Instant::now();
             let all = s
                 .facts(&ontologic_core::backend::FactQuery::default(), None)
                 .await
                 .expect("facts");
-            let all_ms = t.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "reopen {total}: open {open_ms:.1} ms, version {ver:?} {ver_ms:.1} ms, facts(全件) {} 件 {all_ms:.1} ms",
-                all.len()
+                "facts(全件) {total}: {} 件 {:.1} ms（1 回）, loadavg {}",
+                all.len(),
+                t.elapsed().as_secs_f64() * 1000.0,
+                loadavg()
             );
             drop(s);
             let _ = std::fs::remove_dir_all(path);
