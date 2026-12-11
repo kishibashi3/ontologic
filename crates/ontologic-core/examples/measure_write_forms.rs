@@ -97,7 +97,9 @@ fn loadavg() -> String {
 
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "/tmp".into()));
-    println!("## 書き込みの形ごとの時間（ms、1 トランザクション、{RUNS} 回、中央値 [最小–最大]）\n");
+    println!(
+        "## 書き込みの形ごとの時間（ms、1 トランザクション、{RUNS} 回、中央値 [最小–最大]）\n"
+    );
     println!("| 件数 | 形 | クアッド数 | メモリ内 | 永続 |\n|---|---|---|---|---|");
     for n in [1_000usize, 10_000] {
         for form in ["base", "reifier", "M-A"] {
@@ -130,7 +132,12 @@ fn main() {
                 let mx = v.iter().cloned().fold(0.0, f64::max);
                 format!("{:.1} [{mn:.1}–{mx:.1}]", median(v.clone()))
             };
-            println!("| {n} | {form} | {} | {} | {} |", qs.len(), f(&res[0]), f(&res[1]));
+            println!(
+                "| {n} | {form} | {} | {} | {} |",
+                qs.len(),
+                f(&res[0]),
+                f(&res[1])
+            );
             eprintln!("loadavg {n} {form}: {}", loadavg());
         }
     }

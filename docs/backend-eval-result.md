@@ -233,7 +233,7 @@ RDF 1.2 の reifier と RDF-star の意味の違い: RDF-star の引用三つ組
 |---|---|---|---|
 | §9.2 確定の速さ | 1,000 事実の確定が 1 秒以下 | メモリ内 1,109.6 ms、永続 1,486.6 ms（中央値） | **目安を超えた**（中央値で超過。メモリ内の最小 903.0 ms だけは 1 秒以内）。#101 の修正後（§5.2）は、メモリ内 72.6 ms・永続 329.3 ms で満たす |
 | §9.1 配布 | C++ の環境を用意せずにビルドできる配布の形で単一バイナリ | g++ 有りの VM でビルド成功（21 分 5 秒、12.7 MB）。C++ 無しの環境は未検証 | 判定できない |
-| §9.1 任意の機能 | 永続化を任意の機能にして CI の全体に C++ を入れない | 未検証（`rocksdb` が feature かの確認と、feature 無しの CI のビルドは測っていない） | 未測定 |
+| §9.1 任意の機能 | 永続化を任意の機能にして CI の全体に C++ を入れない | #121（merge commit 93ef614）で `ontologic-core` の feature `persistent`（`oxigraph/rocksdb`）にした。既定は feature 無しで、`cargo tree -p ontologic-core --no-default-features -e normal` に rocksdb が出ず、CI のジョブ `core-no-persistent`（clippy・test・rocksdb の確認）が通った（#121 の CI。その後 #122 で rocksdb の確認が `cargo tree` の失敗を見逃さない形に直った）。**既存のジョブ（fmt 以外の clippy・test・build-artifacts・release-dashboard）はワークスペース全体で、ontologic-cli が `persistent` を有効にするため C++ のビルドを含む**（変えていない。planner の判断） | `ontologic-core` は C++ 無しで試験できる（達成）。CI の全体から C++ を外すことは達成していない（既存ジョブを分けるかは未決） |
 | §9.3 `facts_by_source` | 10 万件で 50 ms 以下、100 万件で 200 ms 以下 | 10 万件で 7.0〜7.9 ms。100 万件で 157.7 ms（1 位置、最大 182.7）・111.2 ms（1 記録全体、最大 143.3）（§5.3） | 10 万件・100 万件とも目安内（100 万件は 1 回の投入での 5 記録の値で、最大は目安に近い） |
 
 **上げ先と決定**: §9.2 の目安（1,000 事実で 1 秒以下）をメモリ内・永続とも超えた。planner が @muse 経由で kishibashi3 に上げ、kishibashi3 は「目安超過のまま #8 を閉じてよい。原因調査は #101、目安の見直しは原因が分かってから」と決めた（[#8 のコメント](https://github.com/kishibashi3/ontologic/issues/8#issuecomment-7606625754)）。原因は #101 で特定し、#107 で直した（§5.2）。修正後は目安を満たすので、`library-api.md` §9.2「成り立たないとき」の (a) 写し方の変更・(b) SQLite への差し替えは要らない。見直しは行わない（[著者決定 2026-12-11](https://github.com/kishibashi3/ontologic/issues/101#issuecomment-7609979842)）。永続の 10,000 件の遅さは #108。
@@ -264,7 +264,7 @@ RDF 1.2 の reifier と RDF-star の意味の違い: RDF-star の引用三つ組
 
 ### 5.3 #105 (a): 100 万件の `facts_by_source` と、再起動後の読み取り
 
-`measure_section9` に、確定件数を `TOTALS` 環境変数で確定件数を指定できるようにする変更と、永続ストアを開き直した後の読み取りの測定を足した。永続、`Store::open`、release、この VM（4 コア）、`SKIP_9_2=1`、`TOTALS=100000,1000000`。1,000 件ずつの confirm（#107 の修正後）で投入し、記録は 1,000 件（1 記録あたり 100 事実が 10 万件のとき、1,000 事実が 100 万件のとき）。
+`measure_section9` に、`TOTALS` 環境変数で確定件数を指定できるようにする変更と、永続ストアを開き直した後の読み取りの測定を足した。永続、`Store::open`、release、この VM（4 コア）、`SKIP_9_2=1`、`TOTALS=100000,1000000`。1,000 件ずつの confirm（#107 の修正後）で投入し、記録は 1,000 件（1 記録あたり 100 事実が 10 万件のとき、1,000 事実が 100 万件のとき）。
 
 測定は、build の前（04:44:58Z）に cc1plus 0 本・load average（1 分）0.55、測定の開始（04:45:22Z、build の直後）に 1.95 だった（`/proc/loadavg`。build 自体の負荷を含む）。取った load average（1 分）は 1.16〜3.05 で、10 万件の投入の中と、100 万件の投入の中（567.5 秒）には取っていない（読み取りの測定の前後だけ）。4 コアで 3.05 の時点があり、他席の build が途中で始まったかは、cc1plus の本数を測定中に取っていないので未確認。**この測定の前の回（開始時の load 7.06）は、他席の build と重なったため採らない。**
 
