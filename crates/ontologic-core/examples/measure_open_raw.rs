@@ -25,7 +25,12 @@ fn main() {
         let mut tx = s.start_transaction().expect("tx");
         for i in chunk * 1000..(chunk + 1) * 1000 {
             let sub = NamedNode::new(format!("urn:bench:s{i}")).expect("s");
-            tx.insert(&Quad::new(sub, p.clone(), Literal::new_simple_literal(format!("v{i}")), GraphName::DefaultGraph));
+            tx.insert(&Quad::new(
+                sub,
+                p.clone(),
+                Literal::new_simple_literal(format!("v{i}")),
+                GraphName::DefaultGraph,
+            ));
         }
         tx.commit().expect("commit");
     }
@@ -33,14 +38,21 @@ fn main() {
     if flush {
         s.flush().expect("flush");
     }
-    eprintln!("flush={flush} flush時間 {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "flush={flush} flush時間 {:.1} ms",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
     let t = Instant::now();
     drop(s);
     eprintln!("drop {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     for n in 1..=reopens {
         let t = Instant::now();
         let s = Store::open(&dir).expect("reopen");
-        eprintln!("reopen #{n}: {:.1} ms loadavg {}", t.elapsed().as_secs_f64() * 1000.0, loadavg());
+        eprintln!(
+            "reopen #{n}: {:.1} ms loadavg {}",
+            t.elapsed().as_secs_f64() * 1000.0,
+            loadavg()
+        );
         drop(s);
     }
     let _ = std::fs::remove_dir_all(&dir);
