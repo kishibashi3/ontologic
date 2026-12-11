@@ -288,7 +288,7 @@ impl<B: Backend> Store<B> {
             }
         }
         // 出典だけが違う同じ三つ組は 1 件の衝突にまとめる。まとめた衝突の候補は、出典違いのすべての事実の `Retract` を並べる
-        // 組の添字を引いて、まとめを O(n) にする（先頭から探すと O(n×k)）。出す順は最初に現れた順。
+        // 組の添字を `BTreeMap` で引いて、まとめを O(n log k) にする（先頭から探すと O(n×k)。k は組の数）。出す順は最初に現れた順。
         let mut groups: Vec<Vec<TypeIssue>> = Vec::new();
         let mut index: BTreeMap<String, usize> = BTreeMap::new();
         for i in self.check_types(None).await? {

@@ -188,8 +188,12 @@ async fn source_is_required<B: Backend>(c: &Ctx<B>) {
     assert_eq!(rows[0].fact.object(), &Term::NoRecord);
     assert_eq!(rows[0].fact.source().record(), &rid("r1"));
     // 登録済みかだけを本文を読まずに返し、`record` と食い違わない（#194）
-    assert!(amust(c.store.backend().record_exists(&rid("r1"))).await);
-    assert!(!amust(c.store.backend().record_exists(&rid("none"))).await);
+    for id in ["r1", "none"] {
+        let exists = amust(c.store.backend().record_exists(&rid(id))).await;
+        let found = amust(c.store.backend().record(&rid(id))).await.is_some();
+        assert_eq!(exists, found, "record_exists と record が食い違う: {id}");
+        assert_eq!(exists, id == "r1");
+    }
 }
 
 async fn proposal_and_confirmation_are_separate<B: Backend>(c: &Ctx<B>) {
