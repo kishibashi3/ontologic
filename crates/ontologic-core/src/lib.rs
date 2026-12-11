@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod conformance;
 mod error;
+mod identity_candidates;
 #[cfg(feature = "persistent")]
 mod issue_workflow;
 pub mod model;
@@ -14,6 +15,7 @@ mod view;
 mod wire;
 
 pub use error::Error;
+pub use identity_candidates::{IdentityCandidate, NameOptions, SharedName, name_key};
 #[cfg(feature = "persistent")]
 pub use issue_workflow::run_issue_workflow;
 pub use oxigraph_backend::OxigraphBackend;
