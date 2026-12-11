@@ -542,6 +542,33 @@ fn the_remaining_fact_is_raised_after_retracting_only_one_candidate() {
     });
 }
 
+/// #206 (4): 後から来た出典の衝突 C2 を、取り消さずに閉じたら、出し直さない。
+#[test]
+fn a_later_issue_closed_without_retracting_is_not_raised_again() {
+    block_on(async {
+        let t = setup().await;
+        let (p, m) = (ind("A", "p"), ind("A", "m"));
+        t.typed(&p, PERSON).await;
+        t.typed(&m, MEETING).await;
+        t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        assert_eq!(t.store.open_type_issues().await.unwrap().len(), 1);
+        t.add(&p.iri(), AFFIL, Term::Iri(m.iri())).await;
+        let second = t.store.open_type_issues().await.unwrap();
+        assert_eq!(second.len(), 1);
+        t.store
+            .resolve_conflict(
+                second[0],
+                &t.bob,
+                Resolution {
+                    basis: Basis::statement("問題なし").unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(t.store.open_type_issues().await.unwrap().is_empty());
+    });
+}
+
 #[test]
 fn a_type_added_after_version_v_is_not_used_when_reading_v() {
     block_on(async {

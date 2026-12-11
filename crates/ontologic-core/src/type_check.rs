@@ -4,7 +4,7 @@
 //! 個体の型は `rdf:type` の事実、クラスの上下は `rdfs:subClassOf` の事実で読む。確定層だけを読み、事実は変えない。
 //! 打ち切り・サンプリングは入れない（決定の記録 0033）。型の判断は決定の記録 0036。
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::backend::{
     Backend, ConflictKind, ConflictStatus, ConflictTarget, FactQuery, NewConflict,
@@ -215,11 +215,18 @@ impl<B: Backend> Store<B> {
 
     /// 型の適合の結果を衝突としてキューに出す。事実は変えず、確定を止めない。最新を読む。
     ///
-    /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語。出典は問わない）の、
-    /// 同じ側・同じ期待の型・同じ種別の衝突が、その出典の事実を候補に持って `Open` ですでにあれば出さない
-    /// （別の出典から後で来た事実は、新しい衝突として出す）。`Resolved` で閉じた衝突は、候補の事実がまだ確定層に
-    /// すべてあるとき（取り消さずに閉じた）だけ出さない。候補の一部を取り消して閉じたときは、残った事実を出す（#191）。候補は、出典違いのすべての事実の `Retract`
-    /// を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
+    /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語）の、
+    /// 同じ側・同じ期待の型・同じ種別の衝突が、**その出典の事実**を候補に持って `Open` ですでにあれば出さない。
+    /// 別の出典から後で来た事実は、新しい衝突として出す。出典違いの同じ三つ組は 1 件の衝突にまとめ、候補は
+    /// 出典違いのすべての事実の `Retract` を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
+    ///
+    /// `Resolved` の衝突は、候補の事実が**すべて確定層にまだあるとき**（取り消さずに「問題なし」と閉じたとき）だけ、
+    /// その事実を受け持って出さない。候補の一部が確定層から消えているときは、残った事実を出す（#191）。限界:
+    /// - 取り消さずに閉じた後に、候補の 1 件が別の理由で取り下げられると、残りが 1 回上がる
+    /// - 取り下げた事実を同じ出典で足し直すと、古い `Resolved` の衝突がまた受け持ち、その事実は上がらない
+    ///
+    /// 確定層の事実は、`Resolved` の型の衝突の候補の（主語, 述語）ごとに読む。その事実の出典が未登録などで
+    /// 読めないときは、全体が `Err` になる。
     ///
     /// # Errors
     /// バックエンドの失敗。
@@ -228,10 +235,10 @@ impl<B: Backend> Store<B> {
         // すでにある衝突が受け持つ事実（出典ごと）。鍵は事実の側・期待の型・種別・三つ組と、出典。
         // Open の衝突は、候補の事実すべてを受け持つ。Resolved の衝突は、候補の事実がまだすべて確定層にあるとき
         // （人が「問題なし」と閉じたとき）だけ受け持つ。候補の一部が取り消されて閉じたときは、残った事実を
-        // 受け持たない（残りは型の検算の候補に上がる。#191）。
+        // 受け持たない（残りは型の検算の候補に上がる。#191）。限界は doc comment に書く。
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        // 確定層の事実。Resolved の型の衝突があるときだけ読む。
-        let mut alive: Option<HashSet<FactKey>> = None;
+        // 確定層の事実。Resolved の型の衝突の候補の（主語, 述語）ごとに、必要になったときだけ読む。
+        let mut alive: HashMap<(Iri, Iri), HashSet<FactKey>> = HashMap::new();
         for st in [ConflictStatus::Open, ConflictStatus::Resolved] {
             for c in self.conflicts(st).await? {
                 if !is_type_kind(&c.kind) {
@@ -250,19 +257,28 @@ impl<B: Backend> Store<B> {
                     })
                     .collect();
                 if st == ConflictStatus::Resolved {
-                    if alive.is_none() {
-                        alive = Some(
-                            self.facts(&FactQuery::default(), None)
+                    let mut retracted = false;
+                    for k in &keys {
+                        let at = (k.fact().subject().clone(), k.fact().predicate().clone());
+                        if !alive.contains_key(&at) {
+                            let query = FactQuery {
+                                subject: Some(at.0.clone()),
+                                predicate: Some(at.1.clone()),
+                            };
+                            let now = self
+                                .facts(&query, None)
                                 .await?
                                 .into_iter()
                                 .map(|r| r.fact.key())
-                                .collect(),
-                        );
+                                .collect();
+                            alive.insert(at.clone(), now);
+                        }
+                        if !alive[&at].contains(*k) {
+                            retracted = true;
+                            break;
+                        }
                     }
-                    if alive
-                        .as_ref()
-                        .is_some_and(|a| keys.iter().any(|k| !a.contains(*k)))
-                    {
+                    if retracted {
                         continue;
                     }
                 }
