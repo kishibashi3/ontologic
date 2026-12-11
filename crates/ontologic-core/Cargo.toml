@@ -26,5 +26,9 @@ required-features = ["persistent"]
 name = "measure_section9"
 required-features = ["persistent"]
 
+[[example]]
+name = "measure_write_forms"
+required-features = ["persistent"]
+
 [lints]
 workspace = true
