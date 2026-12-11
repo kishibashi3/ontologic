@@ -142,7 +142,8 @@ function stakeholderTitle(id: Item["id"]): string {
   try {
     const namespace = decodeURIComponent(parts[1]);
     const name = decodeURIComponent(parts[2]);
-    return namespace + "." + name;
+    const escapeComponent = (component: string) => component.replace(/[.\\]/g, "\\$&");
+    return escapeComponent(namespace) + "." + escapeComponent(name);
   } catch {
     return value;
   }

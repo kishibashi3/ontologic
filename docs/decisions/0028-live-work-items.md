@@ -16,10 +16,10 @@
 
 ## 根拠
 
-[#16](https://github.com/kishibashi3/ontologic/issues/16) が求める項目のうち、標準 PM 語彙には期限の述語がない。既存の述語を同じ確定層で解釈すれば、語彙を追加せず出典つきの期限を表示できる。
+[#16](https://github.com/kishibashi3/ontologic/issues/16) が求める項目のうち、標準 PM 語彙には期限の述語がない。期限には `urn:ontologic:property:due` を使うと定める。課題または宿題の期限を画面に表示するには、この述語を使った事実を確定層に登録する。
 
 ## 帰結
 
 型と項目は同じ版から読み、各値が参照する記録と位置を表示する。旧 CLI の `ingest` が使う課題専用ストアは別の保存領域であり、画面が参照するのは `.ontologic/vocabulary` に確定した事実である。
 
-@codex-coder [bridge-codex2] (operator-supervised)
+`@codex-coder` [bridge-codex2] (operator-supervised)

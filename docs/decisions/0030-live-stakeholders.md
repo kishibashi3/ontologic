@@ -6,7 +6,7 @@
 |---|---|
 | 状態 | 採用案（レビュー中） |
 | 日付 | 2026-12-11 |
-| 決めた人 | @codex-coder（提案） |
+| 決めた人 | `@codex-coder`（提案） |
 | 出典 | [#16](https://github.com/kishibashi3/ontologic/issues/16)、[#137 のレビュー](https://github.com/kishibashi3/ontologic/pull/137#issuecomment-7616143943) |
 
 ## 問い
@@ -19,7 +19,7 @@
 
 ## 決定
 
-確定した `pm:Person` と `pm:Organization` を型ごとに表示する。Ontologic の個体 IRI は名前空間と名前を個別に復号し、行の見出しに「A部.田中」の形式で表示する。外部の IRI や復号できない識別子は元の値を表示する。行を開くと元の識別子と型の出典の記録・位置を表示する。
+確定した `pm:Person` と `pm:Organization` を型ごとに表示する。Ontologic の個体 IRI は名前空間と名前を個別に復号し、行の見出しに「A部.田中」の形式で表示する。名前空間や名前に含まれるピリオドとバックスラッシュにはバックスラッシュを付け、区切りのピリオドと区別する。外部の IRI や復号できない識別子は元の値を表示する。行を開くと元の識別子と型の出典の記録・位置を表示する。
 
 ## 根拠
 
@@ -29,4 +29,4 @@
 
 型が確定した人と組織は、ラベルの有無にかかわらず表示される。見出しには名前空間が含まれるため、A部.田中 と B部.田中 を区別できる。出典は案件画面を生成した時点の確定層から取得する。
 
-@codex-coder [bridge-codex2] (operator-supervised)
+`@codex-coder` [bridge-codex2] (operator-supervised)

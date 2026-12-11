@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dashboard browser tests</title>
+<output id="result">Tests did not run</output>
+<script src="dashboard.js"></script>
+<script>
+  function equal(actual, expected, label) {
+    if (actual !== expected) {
+      throw new Error(label + ": expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual));
+    }
+  }
+
+  function expand(details) {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  }
+
+  const result = document.getElementById("result");
+  try {
+    equal(renderWorkItems([]).querySelector("p").textContent, "確定した課題・宿題はありません。", "empty work items");
+    const workItems = renderWorkItems([{
+      id: "urn:test:issue",
+      kind: "課題",
+      sources: [{ record: "type", location: "line:1" }],
+      title: [{ id: "First", sources: [] }, { id: "Second", sources: [] }],
+      assignee: [{ id: "Alice", sources: [{ record: "source/1", location: "line:2" }] }],
+      due: [],
+    }, {
+      id: "urn:test:action",
+      kind: "宿題",
+      sources: [],
+      title: [],
+      assignee: [],
+      due: [],
+    }]);
+    const [issue, action] = workItems.querySelectorAll("details");
+    equal(issue.querySelector("summary").textContent, "課題 ・ First / Second", "issue summary");
+    equal(action.querySelector("summary").textContent, "宿題 ・ urn:test:action", "action item title fallback");
+    equal(issue.querySelector("dl"), null, "collapsed fields");
+    expand(issue);
+    equal([...issue.querySelectorAll("dt")].map(term => term.textContent).join(","), "種類の出典,内容,担当,期限", "field labels");
+    equal(issue.querySelectorAll("dd")[1].querySelectorAll("li").length, 2, "multiple titles");
+    equal(issue.querySelectorAll("dd")[2].querySelector("a").getAttribute("href"), "/records/source%2F1", "assignee source");
+    equal(issue.querySelectorAll("dd")[3].textContent, "記録なし", "missing due date");
+
+    const individual = (namespace, name) =>
+      "urn:ontologic:ind:" + encodeURIComponent(namespace) + ":" + encodeURIComponent(name);
+    equal(stakeholderTitle(individual("A部", "田中")), "A部.田中", "Japanese individual");
+    const external = "https://example.invalid/person/A";
+    equal(stakeholderTitle(external), external, "external IRI fallback");
+    const malformed = "urn:ontologic:ind:A:%GG";
+    equal(stakeholderTitle(malformed), malformed, "malformed encoding fallback");
+
+    const members = [
+      { id: individual("A.B", "田中"), sources: [{ record: "first", location: "line:1" }] },
+      { id: individual("A", "B.田中"), sources: [{ record: "second", location: "line:2" }] },
+    ];
+    const stakeholders = renderStakeholders([{
+      class: "https://vocab.u-biosis.com/ontologic/pm#Person",
+      members,
+      count: members.length,
+    }]);
+    const [first, second] = stakeholders.querySelectorAll("details");
+    equal(first.querySelector("summary").textContent, "A\\.B.田中", "period in namespace");
+    equal(second.querySelector("summary").textContent, "A.B\\.田中", "period in name");
+    for (const [index, row] of [first, second].entries()) {
+      const { id, sources: [source] } = members[index];
+      expand(row);
+      equal(row.querySelector("dd li").firstChild.textContent, id, "original IRI");
+      equal(row.querySelector("dd a").getAttribute("href"), "/records/" + source.record, "record link");
+      equal(row.querySelector("dd a").parentElement.textContent, source.record + " ・ " + source.location, "source location");
+    }
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = error.message;
+  }
+</script>
