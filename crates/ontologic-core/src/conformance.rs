@@ -173,6 +173,7 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     split_keeps_original_and_guards_later_writes(&new().await).await;
     split_is_atomic_at_apply(&new().await).await;
     split_candidates_in_one_proposal(&new().await).await;
+    split_part_seen_only_as_object_or_link_end(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -1704,10 +1705,15 @@ async fn split_routes_facts_by_source<B: Backend>(c: &Ctx<B>) {
     let hist = amust(c.store.export_history(crate::backend::ExportFormat::NQuads)).await;
     let hist = String::from_utf8_lossy(&hist);
     assert!(hist.contains("urn:ontologic:export#Split>"), "{hist}");
-    assert!(hist.contains(&p1.iri().as_str().to_string()));
+    // 系譜は 1 件の Split と、部分 2 つの SplitPart で書かれる
+    assert_eq!(hist.matches("urn:ontologic:export#Split>").count(), 1);
+    assert_eq!(hist.matches("urn:ontologic:export#SplitPart>").count(), 2);
     assert!(!hist.contains("sameAs"));
-    // 系譜は事実にならない
-    assert!(hist.matches("urn:ontologic:export#ConfirmedFact").count() >= 6);
+    // 系譜は事実にならない（ConfirmedFact の行は、この試験で確定した事実の行だけ。取り下げ済みも履歴に残る。数は実測）
+    assert_eq!(
+        hist.matches("urn:ontologic:export#ConfirmedFact").count(),
+        13
+    );
 }
 
 /// 拒否: 形の誤り、振り分け漏れ、既存の個体への流し込み、提案者＝承認者、開いた衝突。どれも何も書かない。
@@ -1881,14 +1887,12 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
         Candidate::AddFact(f3.clone()),
     ])
     .await; // v1
-    let link = c
-        .propose_confirm(vec![Candidate::ClaimIdentity {
-            a: x.clone(),
-            b: z.clone(),
-            basis: stmt("議事録に同一人物とある"),
-        }])
-        .await; // v2
-    let _ = link;
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: x.clone(),
+        b: z.clone(),
+        basis: stmt("議事録に同一人物とある"),
+    }])
+    .await; // v2
     let link_id = amust(c.store.links(active(), None)).await[0].id;
     let split = || {
         Candidate::Split(SplitSpec {
@@ -1914,15 +1918,55 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
     )
     .await;
     assert_eq!(amust(c.store.version()).await, VersionNo(2));
-    // 同じ提案で取り消せば通る。残す行は取り下げない（introduced のまま）
+    // 同じ提案で取り消して、同じ根拠で付け直すのは拒む（部分として残す元の個体にも、新しい部分にも）
+    for part in [x.clone(), p1.clone()] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![
+                split(),
+                Candidate::RevokeIdentity {
+                    link: link_id,
+                    basis: stmt("分解するので元の根拠は当たらない"),
+                },
+                Candidate::ClaimIdentity {
+                    a: z.clone(),
+                    b: part.clone(),
+                    basis: stmt("議事録に同一人物とある"),
+                },
+            ],
+        ))
+        .await;
+        ais_err(
+            c.store.confirm(id, &c.approver()),
+            &Error::SplitReusedBasis {
+                link: link_id,
+                part,
+            },
+        )
+        .await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(2));
+    // 同じ提案で取り消して、新しい根拠で付け直せば通る（取り消しと付け直しが同じ版に入る）
     c.propose_confirm(vec![
         split(),
         Candidate::RevokeIdentity {
             link: link_id,
             basis: stmt("分解するので元の根拠は当たらない"),
         },
+        Candidate::ClaimIdentity {
+            a: z.clone(),
+            b: x.clone(),
+            basis: stmt("分解後の記録で改めて同一と確認"),
+        },
     ])
     .await; // v3
+    assert_eq!(amust(c.store.links(active(), None)).await.len(), 1);
+    let link_id = amust(c.store.links(active(), None)).await[0].id;
+    c.propose_confirm(vec![Candidate::RevokeIdentity {
+        link: link_id,
+        basis: stmt("改めて取り消す"),
+    }])
+    .await; // v4
     let kept = amust(c.store.facts(
         &FactQuery {
             subject: Some(x.iri()),
@@ -1934,19 +1978,19 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].introduced, VersionNo(1));
     assert_eq!(kept[0].retracted, None);
-    assert_eq!(amust(c.store.links(active(), None)).await.len(), 0);
+    assert_eq!(amust(c.store.links(active(), None)).await.len(), 0); // v4 で取り消した
     let recs = amust(c.store.splits(None)).await;
     assert_eq!(recs[0].parts, vec![(x.clone(), 1), (p1.clone(), 2)]);
-    // 残した個体への書き込みと、新しい根拠をつけた付け直しは通る
+    // 残した個体への書き込みと、後の提案での付け直しは通る（同じ根拠でも、後の提案は新しい根拠として扱う）
     c.propose_confirm(vec![
         Candidate::AddFact(c.fact(&x, "email", "t@example.com", "p.4").await),
         Candidate::ClaimIdentity {
             a: x.clone(),
             b: z.clone(),
-            basis: stmt("分解後の記録で改めて同一と確認"),
+            basis: stmt("議事録に同一人物とある"),
         },
     ])
-    .await; // v4
+    .await; // v5
 
     // 2. 全部を新しい個体へ移す: 元の個体への書き込みを、部分の IRI つきで拒む
     let w = c.ind("A", "suzuki");
@@ -1964,7 +2008,7 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
         Candidate::AddFact(g2.clone()),
         Candidate::AddFact(up.clone()),
     ])
-    .await; // v5
+    .await; // v6
     c.propose_confirm(vec![Candidate::Split(SplitSpec {
         individual: w.clone(),
         parts: vec![
@@ -1979,7 +2023,7 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
         ],
         basis: stmt("同姓の別人が混ざっていた"),
     })])
-    .await; // v6
+    .await; // v7
     let want = Error::SplitIndividual {
         individual: w.clone(),
         parts: vec![q1.clone(), q2.clone()],
@@ -1987,6 +2031,18 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
     for cand in [
         Candidate::AddFact(c.fact(&w, "email", "s@example.com", "p.4").await), // 主語の位置
         Candidate::AddFact(obj_fact(c.src("r1", "p.6").await, &v, "boss", &w)), // 目的語の位置
+        Candidate::ChangeType(TypeChange {
+            // 型の定義の add も、分解された個体を目的語にしたものは拒む（型の事実の主語は型の IRI）
+            type_id: tid("urn:test:type:ref"),
+            add: vec![Fact::new(
+                tid("urn:test:type:ref").iri(),
+                iri("urn:test:refersTo"),
+                Term::Iri(w.iri()),
+                c.src("r1", "p.7").await,
+            )],
+            retract: vec![],
+            basis: c.src("r1", "p.7").await,
+        }),
         Candidate::ClaimIdentity {
             a: w.clone(),
             b: v.clone(),
@@ -2001,7 +2057,7 @@ async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
         let id = amust(c.store.propose(&c.alice, vec![cand])).await;
         ais_err(c.store.confirm(id, &c.approver()), &want).await;
     }
-    assert_eq!(amust(c.store.version()).await, VersionNo(6));
+    assert_eq!(amust(c.store.version()).await, VersionNo(7));
     // 部分の個体には、通常どおり書ける
     c.propose_confirm(vec![Candidate::AddFact(
         c.fact(&q1, "email", "s@example.com", "p.4").await,
@@ -2077,6 +2133,21 @@ async fn split_is_atomic_at_apply<B: Backend>(c: &Ctx<B>) {
     assert_eq!(err, Some(BackendError::SplitIncomplete(vec![f2.key()])));
     assert_eq!(amust(c.store.version()).await, VersionNo(1));
     assert_eq!(c.all_facts(None).await, 2);
+    // 途中まで書かれていない: x の行は f1・f2 のまま有効で、p1 に行は無い
+    let live = |who: IndividualId| async move {
+        amust(c.store.facts(
+            &FactQuery {
+                subject: Some(who.iri()),
+                predicate: None,
+            },
+            None,
+        ))
+        .await
+    };
+    let xs = live(x.clone()).await;
+    assert_eq!(xs.len(), 2);
+    assert!(xs.iter().all(|r| r.retracted.is_none()));
+    assert!(live(p1.clone()).await.is_empty());
     assert!(amust(c.store.splits(None)).await.is_empty());
     assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
     // 部分が新しくない
@@ -2101,6 +2172,10 @@ async fn split_is_atomic_at_apply<B: Backend>(c: &Ctx<B>) {
         Some(BackendError::PartExists(p2.clone()))
     );
     assert_eq!(c.all_facts(None).await, 3);
+    assert_eq!(amust(c.store.version()).await, VersionNo(2)); // 版も変わっていない
+    assert_eq!(live(x.clone()).await.len(), 2);
+    assert!(live(p1.clone()).await.is_empty());
+    assert!(amust(c.store.splits(None)).await.is_empty());
     // 揃っていれば、1 つの版で取り下げ・足し直し・系譜が一緒に入る
     let spec2 = SplitSpec {
         parts: vec![
@@ -2202,4 +2277,57 @@ async fn split_candidates_in_one_proposal<B: Backend>(c: &Ctx<B>) {
     ])
     .await;
     assert_eq!(amust(c.store.splits(None)).await.len(), 2);
+}
+
+/// 部分の個体は、主語の位置に出たことが無くても、目的語の位置・接続の端に出たことがあれば新しくない。
+async fn split_part_seen_only_as_object_or_link_end<B: Backend>(c: &Ctx<B>) {
+    let x = c.ind("A", "tanaka");
+    let (as_obj, as_end, free, boss, z) = (
+        c.ind("A", "o1"),
+        c.ind("A", "e1"),
+        c.ind("A", "free"),
+        c.ind("A", "boss"),
+        c.ind("B", "tanaka"),
+    );
+    let f1 = c.fact(&x, "name", "田中", "p.1").await;
+    let f2 = c.fact(&x, "age", "40", "p.2").await;
+    // as_obj は目的語の位置にだけ出る。as_end は接続の端にだけ出る
+    c.propose_confirm(vec![
+        Candidate::AddFact(f1.clone()),
+        Candidate::AddFact(f2.clone()),
+        Candidate::AddFact(obj_fact(c.src("r1", "p.6").await, &boss, "boss", &as_obj)),
+        Candidate::ClaimIdentity {
+            a: as_end.clone(),
+            b: z,
+            basis: stmt("同一人物"),
+        },
+    ])
+    .await; // v1
+    for seen in [&as_obj, &as_end] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![Candidate::Split(SplitSpec {
+                individual: x.clone(),
+                parts: vec![
+                    SplitPart {
+                        id: seen.clone(),
+                        facts: vec![f1.key()],
+                    },
+                    SplitPart {
+                        id: free.clone(),
+                        facts: vec![f2.key()],
+                    },
+                ],
+                basis: stmt("混ざっていた"),
+            })],
+        ))
+        .await;
+        ais_err(
+            c.store.confirm(id, &c.approver()),
+            &Error::PartExists(seen.clone()),
+        )
+        .await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert!(amust(c.store.splits(None)).await.is_empty());
 }
