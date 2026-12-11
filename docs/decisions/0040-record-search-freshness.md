@@ -1,4 +1,4 @@
-# 0036 記録の全文検索の反映状況
+# 0040 記録の全文検索の反映状況
 
 読み手は、検索 API を使うエンジニアとレビュー担当。
 
@@ -7,7 +7,7 @@
 | 状態 | レビュー中 |
 | 日付 | 2026-12-11 |
 | 提案 | @codex-coder |
-| 出典 | [issue #169](https://github.com/kishibashi3/ontologic/issues/169)、[決定の記録 0024](0024-record-search-index.md)、[決定の記録 0026](0026-record-version-visibility.md) |
+| 出典 | [issue #169](https://github.com/kishibashi3/ontologic/issues/169)、[決定の記録 0024](0024-record-search-index.md)、[決定の記録 0026](0026-record-version-visibility.md)、[決定の記録 0037「全文検索の鮮度」](https://github.com/kishibashi3/ontologic/blob/d7dd563596380f0f4d6ac4eba534ba0707663965/docs/decisions/0037-full-text-search-freshness.md) |
 
 ## 問い
 
@@ -25,7 +25,7 @@
 
 ## 根拠
 
-#169 は、登録が索引に反映されていない場合にその旨を伝えることを求めている。#90 の後は同じ記録 ID に複数の出所があり、決定の記録 0026 の版管理では同じ件数のまま現行版が切り替わる。既存の索引には照合に必要な ID と出所があり、SQLite には現行版の指定もある。
+決定の記録 0037 は、索引が遅れているときに呼び出し側と画面へ知らせると定めている。この記録では、#169 の実装でその遅れをどう判定するかを定める。#90 の後は同じ記録 ID に複数の出所があり、決定の記録 0026 の版管理では同じ件数のまま現行版が切り替わる。既存の索引には照合に必要な ID と出所があり、SQLite には現行版の指定もある。
 
 ## 帰結
 
