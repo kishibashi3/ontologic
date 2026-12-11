@@ -47,7 +47,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: rocksdb が依存に入らないこと
         run: |
-          if cargo tree -p ontologic-core --no-default-features -e normal | grep -i rocksdb; then
+          # cargo tree の失敗を見逃さないため、出力を変数に取ってから grep する（bash -e は pipe の左を見ない）
+          tree=$(cargo tree -p ontologic-core --no-default-features -e normal)
+          if grep -i rocksdb <<<"$tree"; then
             echo "ontologic-core の既定の構成に rocksdb が入っている" >&2
             exit 1
           fi
