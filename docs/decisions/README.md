@@ -63,7 +63,6 @@
 | [0018](0018-pm-vocabulary-properties.md) | 標準語彙の関係 | 採用 |
 | [0019](0019-pm-vocabulary-rdfs.md) | 標準語彙の RDFS 表現 | 採用 |
 | [0020](0020-conflict-assess-and-reassess.md) | 衝突の方針の呼び出しを 1 回にし、提案の作成と結び付けを 1 回の呼び出しにする | 採用 |
-
 | [0021](0021-embedded-pm-vocabulary.md) | バイナリに同梱した標準語彙の出力と利用者の対応づけ | 採用 |
 | [0022](0022-vocab-store-implementation.md) | 語彙ストアの実装: 行ノードの写し方、保存形、衝突のガード、取り消しの提案者 | 採用 |
 | [0025](0025-standard-vocabulary-recovery.md) | 標準語彙の提案の回復 | 採用 |
@@ -73,6 +72,8 @@
 | [0029](0029-live-decisions.md) | 決定事項の断面 | 採用 |
 | [0030](0030-live-stakeholders.md) | 関係者の表示名と出典 | レビュー中 |
 | [0031](0031-published-dashboard.md) | 発行した案件ダッシュボードの記録と版 | 採用 |
+| [0032](0032-default-backend-oxigraph.md) | 既定バックエンドは Oxigraph、出典の位置は事実ごとに持つ | 採用 |
+| [0033](0033-goal-best-ontology-pm.md) | プロジェクトの目標と方法の核 | 採用 |
 
 ---
 
