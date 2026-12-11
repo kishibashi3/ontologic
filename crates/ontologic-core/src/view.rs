@@ -4,7 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{ActorId, Basis, ChangeId, Fact, FactKey, IndividualId, LinkId, VersionNo};
+use crate::model::{
+    ActorId, Basis, ChangeId, Fact, FactKey, IndividualId, LinkId, Location, RecordId, SplitPart,
+    VersionNo,
+};
 
 /// 確定層から読んだ事実。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,4 +82,47 @@ impl IdentityView {
     pub fn links(&self) -> &[LinkId] {
         &self.links
     }
+}
+
+/// 分解の記録。誰が・いつ・何を何に割ったか。系譜（元 → 部分）は事実にせず、変更の記録として持つ
+/// （出典のない事実を作らない。規範の核 第 3 項）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitRecord {
+    pub version: VersionNo,
+    pub change: ChangeId,
+    pub individual: IndividualId,
+    /// 部分と、そこへ移した（元の個体を残す部分では、残した）事実の数。
+    pub parts: Vec<(IndividualId, usize)>,
+    pub basis: Basis,
+    pub proposed_by: ActorId,
+    pub decided_by: ActorId,
+    pub at: u64,
+}
+
+/// 振り分けの規則が当てる出典。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceSelector {
+    /// 記録全体。
+    Record(RecordId),
+    /// 記録の、ある位置。
+    Location(RecordId, Location),
+}
+
+/// 「この出典の事実は、この部分に入れる」という規則。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitRule {
+    pub part: IndividualId,
+    pub source: SourceSelector,
+}
+
+/// 出典で振り分けた下書き。読むだけで版を進めない。人が `unassigned`・`ambiguous` を解いてから
+/// `SplitSpec` を作る。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitPlan {
+    /// 規則の部分ごとの振り分け（規則に現れた順）。
+    pub spec_parts: Vec<SplitPart>,
+    /// どの規則にも当たらなかった行。
+    pub unassigned: Vec<FactKey>,
+    /// 2 つ以上の部分の規則に当たった行と、その部分。優先順位で黙って選ばない。
+    pub ambiguous: Vec<(FactKey, Vec<IndividualId>)>,
 }

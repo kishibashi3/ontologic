@@ -22,12 +22,12 @@ use oxigraph::store::Store as OxStore;
 use crate::backend::{
     AppliedChange, Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictKind,
     ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewRecord,
-    Proposal, ProposalDecision, ProposalState, RawBasis, RawIdentityLink, RawSource, RawStoredFact,
-    RawTerm, Record, RecordOrigin, ResolutionRecord,
+    Proposal, ProposalDecision, ProposalState, RawBasis, RawIdentityLink, RawSource,
+    RawSplitRecord, RawStoredFact, RawTerm, Record, RecordOrigin, ResolutionRecord,
 };
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
-    Location, Namespace, ProposalId, RecordId, Term, VersionNo, pct,
+    Location, Namespace, ProposalId, RecordId, Source, Term, VersionNo, pct,
 };
 use crate::wire;
 
@@ -195,6 +195,7 @@ fn kinds_str(k: &[ChangeKind]) -> String {
             ChangeKind::TypeChange => "type",
             ChangeKind::IdentityClaim => "claim",
             ChangeKind::IdentityRevoke => "revoke",
+            ChangeKind::Split => "split",
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -207,6 +208,7 @@ fn parse_kinds(s: &str) -> Vec<ChangeKind> {
             "type" => Some(ChangeKind::TypeChange),
             "claim" => Some(ChangeKind::IdentityClaim),
             "revoke" => Some(ChangeKind::IdentityRevoke),
+            "split" => Some(ChangeKind::Split),
             _ => None,
         })
         .collect()
@@ -233,6 +235,39 @@ fn fact_key_str(f: &Fact) -> String {
         part(f.source().record().as_str()),
         part(f.source().location().as_str())
     )
+}
+
+/// 読んだ行から事実を作る（登録の確かめは書き込み時に済んでいる）。
+fn fact_of(r: &RawStoredFact) -> BResult<Fact> {
+    let object = match &r.object {
+        RawTerm::Iri(i) => Term::Iri(i.clone()),
+        RawTerm::Plain(v) => Term::Literal(Literal::Plain(v.clone())),
+        RawTerm::Lang { value, lang } => Term::Literal(Literal::Lang {
+            value: value.clone(),
+            lang: lang.clone(),
+        }),
+        RawTerm::Typed { value, datatype } => Term::Literal(Literal::Typed {
+            value: value.clone(),
+            datatype: datatype.clone(),
+        }),
+        RawTerm::NoRecord => Term::NoRecord,
+    };
+    Ok(Fact::new(
+        r.subject.clone(),
+        r.predicate.clone(),
+        object,
+        Source::issue(r.source.record.clone(), r.source.location().map_err(st)?),
+    ))
+}
+
+fn raw_basis_of(b: &Basis) -> RawBasis {
+    match b {
+        Basis::Source(s) => RawBasis::Source(RawSource {
+            record: s.record().clone(),
+            location: s.location().as_str().to_string(),
+        }),
+        Basis::Statement(t) => RawBasis::Statement(t.clone()),
+    }
 }
 
 fn key_node(canonical: &str) -> NamedNode {
@@ -680,6 +715,7 @@ impl OxigraphBackend {
                     .iter()
                     .map(|l| &l.basis)
                     .chain(cs.revokes.iter().map(|r| &r.basis))
+                    .chain(cs.splits.iter().map(|s| &s.basis))
                     .filter_map(|b| match b {
                         Basis::Source(s) => Some(s),
                         Basis::Statement(_) => None,
@@ -796,6 +832,82 @@ impl OxigraphBackend {
             overlay.insert(kn.as_str().to_string(), Some(row.as_str().to_string()));
         }
 
+        // 分解（契約 10）。取り下げと足し直しは上で済んでいる。元の個体に付く有効な行が残らないこと、
+        // 部分が新しい個体であることを、同じ書き込みの中で確かめ、系譜の記録を足す
+        let mut split_seq = self.counter("seq_split")?;
+        for sp in &cs.splits {
+            let x = sp.individual.iri();
+            for p in sp.parts.iter().filter(|p| p.id != sp.individual) {
+                if self.individual_seen_now(&p.id)? {
+                    return Err(BackendError::PartExists(p.id.clone()));
+                }
+            }
+            let kept: HashSet<String> = sp
+                .parts
+                .iter()
+                .filter(|p| p.id == sp.individual)
+                .flat_map(|p| p.facts.iter())
+                .map(|k| fact_key_str(k.fact()))
+                .collect();
+            for ks in &kept {
+                if active(self, &overlay, &key_node(ks))?.is_none() {
+                    return Err(BackendError::NotFound("残す有効な事実".into()));
+                }
+            }
+            let involves =
+                |f: &Fact| *f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x);
+            let mut remaining = Vec::new();
+            let mut nodes = self.nodes_with("s", x.as_str())?;
+            nodes.extend(self.nodes_with("ov", x.as_str())?);
+            nodes.sort_by_key(|n| tail_num(n.as_str()));
+            nodes.dedup();
+            for n in nodes {
+                let r = self.row(&n)?;
+                if r.retracted.is_some() {
+                    continue;
+                }
+                let f = fact_of(&r)?;
+                if !involves(&f) {
+                    continue;
+                }
+                let ks = fact_key_str(&f);
+                // 同じ書き込みで取り下げる行は、残らない
+                if matches!(overlay.get(key_node(&ks).as_str()), Some(None)) || kept.contains(&ks) {
+                    continue;
+                }
+                remaining.push(f.key());
+            }
+            // 同じ提案で足す行（保存先にまだ無い）も、元の個体に付けない
+            for f in cs.add_facts.iter().filter(|f| involves(f)) {
+                if !kept.contains(&fact_key_str(f)) {
+                    remaining.push(f.key());
+                }
+            }
+            if !remaining.is_empty() {
+                return Err(BackendError::SplitIncomplete(remaining));
+            }
+            split_seq += 1;
+            let sn = node("split", &split_seq.to_string());
+            Self::declare(&mut b, &sn, "Split");
+            Self::set_fresh(&mut b, &sn, "individual", ind_str(&sp.individual));
+            Self::set_fresh(&mut b, &sn, "version", new_version.to_string());
+            Self::set_fresh(&mut b, &sn, "change", change_no.to_string());
+            Self::set_fresh(
+                &mut b,
+                &sn,
+                "parts",
+                sp.parts
+                    .iter()
+                    .map(|p| format!("{}={}", ind_str(&p.id), p.facts.len()))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            Self::set_fresh(&mut b, &sn, "basis", wire::encode_basis(&sp.basis)?);
+            Self::set_fresh(&mut b, &sn, "proposed_by", cs.proposed_by.as_str());
+            Self::set_fresh(&mut b, &sn, "decided_by", cs.decided_by.as_str());
+            Self::set_fresh(&mut b, &sn, "at", cs.at.to_string());
+        }
+
         // 接続の確定（採番は apply が行う）
         let mut new_links = Vec::new();
         for c in &cs.claims {
@@ -857,6 +969,7 @@ impl OxigraphBackend {
         self.set(&mut b, &meta, "seq_change", change_no.to_string())?;
         self.set(&mut b, &meta, "seq_row", row_seq.to_string())?;
         self.set(&mut b, &meta, "seq_link", link_seq.to_string())?;
+        self.set(&mut b, &meta, "seq_split", split_seq.to_string())?;
         self.commit(b)?;
 
         Ok(AppliedChange {
@@ -1099,6 +1212,59 @@ impl OxigraphBackend {
                 decided_by: ActorId::new(field("decided_by")?.clone()).map_err(st)?,
                 at: num(field("at")?)?,
                 kinds: parse_kinds(field("kinds")?),
+            });
+        }
+        Ok(out)
+    }
+
+    /// 取り下げ済みを含めて、この個体が事実の主語・目的語か接続の端になったことがあるか。
+    fn individual_seen_now(&self, id: &IndividualId) -> BResult<bool> {
+        let x = id.iri();
+        if !self.nodes_with("s", x.as_str())?.is_empty() {
+            return Ok(true);
+        }
+        for n in self.nodes_with("ov", x.as_str())? {
+            if self.get(&n, "ot")?.as_deref() == Some("i") {
+                return Ok(true);
+            }
+        }
+        let s = ind_str(id);
+        Ok(!self.nodes_with("a", &s)?.is_empty() || !self.nodes_with("b", &s)?.is_empty())
+    }
+
+    fn splits_now(&self, since: Option<VersionNo>) -> BResult<Vec<RawSplitRecord>> {
+        let mut out = Vec::new();
+        for n in self.nodes_of("Split")? {
+            let p = self.props(&n)?;
+            let field = |k: &str| -> BResult<&String> {
+                p.get(k)
+                    .ok_or_else(|| BackendError::Storage(format!("分解の記録に {k} が無い")))
+            };
+            let version = VersionNo(num(field("version")?)?);
+            if since.is_some_and(|s| version <= s) {
+                continue;
+            }
+            let parts = field("parts")?
+                .split(',')
+                .filter(|x| !x.is_empty())
+                .map(|x| {
+                    let (i, c) = x
+                        .split_once('=')
+                        .ok_or_else(|| BackendError::Storage("分解の部分が壊れている".into()))?;
+                    Ok((parse_ind(i)?, usize::try_from(num(c)?).map_err(st)?))
+                })
+                .collect::<BResult<Vec<_>>>()?;
+            let actor = |s: &String| ActorId::new(s.clone()).map_err(st);
+            out.push(RawSplitRecord {
+                id: tail_num(n.as_str()),
+                version,
+                change: ChangeId(num(field("change")?)?),
+                individual: parse_ind(field("individual")?)?,
+                parts,
+                basis: wire::decode_raw_basis(field("basis")?)?,
+                proposed_by: actor(field("proposed_by")?)?,
+                decided_by: actor(field("decided_by")?)?,
+                at: num(field("at")?)?,
             });
         }
         Ok(out)
@@ -1399,6 +1565,48 @@ impl OxigraphBackend {
             }
         }
 
+        // 分解の記録（履歴だけ）。系譜は事実ではなく変更の記録なので、事実の型は付けず、断定しない
+        if history {
+            let g = &confirmed;
+            for sp in self.splits_now(None)? {
+                let sn = named(&format!("{NS}e:split:{}", sp.id))?;
+                add(g, &sn, rdf::TYPE.into_owned(), ont("Split")?.into())?;
+                add(
+                    g,
+                    &sn,
+                    ont("individual")?,
+                    named(sp.individual.iri().as_str())?.into(),
+                )?;
+                add(g, &sn, ont("version")?, int(sp.version.0).into())?;
+                add(g, &sn, ont("change")?, int(sp.change.0).into())?;
+                add(
+                    g,
+                    &sn,
+                    ont("proposedBy")?,
+                    text(sp.proposed_by.as_str()).into(),
+                )?;
+                add(
+                    g,
+                    &sn,
+                    ont("decidedBy")?,
+                    text(sp.decided_by.as_str()).into(),
+                )?;
+                basis_of(g, &sn, Some(&sp.basis))?;
+                for (i, (part, moved)) in sp.parts.iter().enumerate() {
+                    let pn = named(&format!("{NS}e:split:{}/part:{i}", sp.id))?;
+                    add(g, &pn, rdf::TYPE.into_owned(), ont("SplitPart")?.into())?;
+                    add(
+                        g,
+                        &pn,
+                        ont("individual")?,
+                        named(part.iri().as_str())?.into(),
+                    )?;
+                    add(g, &pn, ont("moved")?, int(*moved as u64).into())?;
+                    add(g, &sn, ont("part")?, pn.into())?;
+                }
+            }
+        }
+
         // 提案層。いまの状態の `Open` だけ。提案は版を持たないので、版を指定した書き出しと履歴には出さない。
         // 断定の三つ組は出さない。確定層の `row:<id>` とは別の IRI にする
         if at.is_none() && !history {
@@ -1517,14 +1725,36 @@ impl OxigraphBackend {
                             )?;
                             add(g, &cn, ont("a")?, named(a.iri().as_str())?.into())?;
                             add(g, &cn, ont("b")?, named(b.iri().as_str())?.into())?;
-                            let rb = match basis {
-                                Basis::Source(s) => RawBasis::Source(RawSource {
-                                    record: s.record().clone(),
-                                    location: s.location().as_str().to_string(),
-                                }),
-                                Basis::Statement(t) => RawBasis::Statement(t.clone()),
-                            };
-                            basis_of(g, &cn, Some(&rb))?;
+                            basis_of(g, &cn, Some(&raw_basis_of(basis)))?;
+                        }
+                        // 分解の提案。事実の行は断定せず、部分ごとの件数だけを出す
+                        Candidate::Split(sp) => {
+                            add(g, &cn, rdf::TYPE.into_owned(), ont("ProposedSplit")?.into())?;
+                            add(
+                                g,
+                                &cn,
+                                ont("individual")?,
+                                named(sp.individual.iri().as_str())?.into(),
+                            )?;
+                            basis_of(g, &cn, Some(&raw_basis_of(&sp.basis)))?;
+                            for (i, part) in sp.parts.iter().enumerate() {
+                                let pn =
+                                    named(&format!("{NS}e:proposal:{}/c:{k}/part:{i}", p.id.0))?;
+                                add(
+                                    g,
+                                    &pn,
+                                    rdf::TYPE.into_owned(),
+                                    ont("ProposedSplitPart")?.into(),
+                                )?;
+                                add(
+                                    g,
+                                    &pn,
+                                    ont("individual")?,
+                                    named(part.id.iri().as_str())?.into(),
+                                )?;
+                                add(g, &pn, ont("moved")?, int(part.facts.len() as u64).into())?;
+                                add(g, &cn, ont("part")?, pn.into())?;
+                            }
                         }
                         Candidate::RevokeIdentity { link, .. } => {
                             add(
@@ -1653,6 +1883,14 @@ impl Backend for OxigraphBackend {
 
     async fn changes(&self, since: Option<VersionNo>) -> BResult<Vec<Change>> {
         self.changes_now(since)
+    }
+
+    async fn splits(&self, since: Option<VersionNo>) -> BResult<Vec<RawSplitRecord>> {
+        self.splits_now(since)
+    }
+
+    async fn individual_seen(&self, id: &IndividualId) -> BResult<bool> {
+        self.individual_seen_now(id)
     }
 
     async fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> BResult<()> {

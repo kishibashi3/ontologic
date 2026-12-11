@@ -19,8 +19,12 @@ use crate::model::{
     Actor, ActorId, Approver, Basis, Candidate, ConflictId, Fact, IndividualId, Literal, Location,
     ProposalId, RecordId, Source, Term, VersionNo,
 };
+use crate::model::{LinkId, SplitPart, SplitSpec};
 use crate::oxigraph_backend::OxigraphBackend;
-use crate::view::{IdentityLink, IdentityView, Resolution, StoredFact};
+use crate::view::{
+    IdentityLink, IdentityView, Resolution, SourceSelector, SplitPlan, SplitRecord, SplitRule,
+    StoredFact,
+};
 
 /// 衝突の解決の方針。既定は常に `Defer`。
 pub trait ConflictPolicy: Send + Sync {
@@ -255,6 +259,10 @@ impl<B: Backend> Store<B> {
                 return Err(Error::SelfApproval);
             }
             validate_candidates(&p.candidates)?;
+            // 版を先に読む。以降の読み取り（分解の検査）は、この版の上で行い、`apply` が同じ版を要求する。
+            // 検査と書き込みの間に別の確定が入れば `Stale` で検査からやり直す（原子性）
+            let expected = self.backend.version().await?;
+            self.check_split_rules(&p.candidates).await?;
             let pending: Vec<ConflictId> = self
                 .backend
                 .conflicts(ConflictStatus::Open)
@@ -275,7 +283,6 @@ impl<B: Backend> Store<B> {
                 .into_iter()
                 .map(|c| (c, resolution.clone()))
                 .collect();
-            let expected = self.backend.version().await?;
             match self.backend.apply(cs, expected).await {
                 Ok(applied) => return Ok(applied.change),
                 Err(BackendError::Stale { .. }) => {}
@@ -283,6 +290,198 @@ impl<B: Backend> Store<B> {
             }
         }
         Err(Error::Stale)
+    }
+
+    /// 分解に関わる検査のうち、`Store` が読んで確かめるもの（元の個体への接続・分解後の書き込み）。
+    /// 事実の振り分けの完全さと部分の新しさは、`apply` の中で確かめる（契約 10）。
+    async fn check_split_rules(&self, cands: &[Candidate]) -> Result<(), Error> {
+        // 同じ提案で取り消す接続
+        let revoked: Vec<LinkId> = cands
+            .iter()
+            .filter_map(|c| match c {
+                Candidate::RevokeIdentity { link, .. } => Some(*link),
+                _ => None,
+            })
+            .collect();
+        for c in cands {
+            let Candidate::Split(sp) = c else { continue };
+            // 元の個体に有効な接続があれば、同じ提案で取り消すまで拒む（部分として残す場合も）
+            let active = self
+                .backend
+                .links(
+                    LinkFilter {
+                        individual: Some(sp.individual.clone()),
+                        include_revoked: false,
+                    },
+                    None,
+                )
+                .await?;
+            let left: Vec<LinkId> = active
+                .iter()
+                .map(|l| l.id)
+                .filter(|id| !revoked.contains(id))
+                .collect();
+            if !left.is_empty() {
+                return Err(Error::SplitHasLinks(left));
+            }
+            // 取り消した接続の相手と部分をつなぎ直すときは、取り消した接続と同じ根拠を使えない
+            for l in active.into_iter().filter(|l| revoked.contains(&l.id)) {
+                let other = if l.a == sp.individual { &l.b } else { &l.a };
+                let old_basis = self.basis(l.basis).await?;
+                for c in cands {
+                    let Candidate::ClaimIdentity { a, b, basis } = c else {
+                        continue;
+                    };
+                    let part = if a == other {
+                        b
+                    } else if b == other {
+                        a
+                    } else {
+                        continue;
+                    };
+                    if *basis == old_basis
+                        && (*part == sp.individual || sp.parts.iter().any(|p| p.id == *part))
+                    {
+                        return Err(Error::SplitReusedBasis {
+                            link: l.id,
+                            part: part.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // 分解された個体（部分として残したものを除く）に、新しい事実・接続を付けない
+        enum Add<'a> {
+            Fact(&'a Fact),
+            Individual(&'a IndividualId),
+        }
+        let adds: Vec<Add<'_>> = cands
+            .iter()
+            .flat_map(|c| match c {
+                Candidate::AddFact(f) => vec![Add::Fact(f)],
+                Candidate::ChangeType(t) => t.add.iter().map(Add::Fact).collect(),
+                Candidate::ClaimIdentity { a, b, .. } => {
+                    vec![Add::Individual(a), Add::Individual(b)]
+                }
+                _ => Vec::new(),
+            })
+            .collect();
+        if adds.is_empty() {
+            return Ok(());
+        }
+        // 保存済みの分解に、この提案の分解（元の個体を残さないもの）を足して調べる
+        let mut splits: Vec<(IndividualId, Vec<IndividualId>)> = self
+            .backend
+            .splits(None)
+            .await?
+            .into_iter()
+            .filter(|r| !r.parts.iter().any(|(p, _)| *p == r.individual))
+            .map(|r| (r.individual, r.parts.into_iter().map(|(p, _)| p).collect()))
+            .collect();
+        for c in cands {
+            if let Candidate::Split(sp) = c
+                && !sp.parts.iter().any(|p| p.id == sp.individual)
+            {
+                splits.push((
+                    sp.individual.clone(),
+                    sp.parts.iter().map(|p| p.id.clone()).collect(),
+                ));
+            }
+        }
+        for (individual, parts) in splits {
+            let x = individual.iri();
+            let hit = adds.iter().any(|a| match a {
+                Add::Fact(f) => *f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x),
+                Add::Individual(i) => **i == individual,
+            });
+            if hit {
+                return Err(Error::SplitIndividual { individual, parts });
+            }
+        }
+        Ok(())
+    }
+
+    // ---- 分解 ----
+
+    /// 分解の記録（誰が・いつ・何を何に割ったか）。`since` より後の版のものを版の順に返す。
+    ///
+    /// # Errors
+    /// バックエンドの失敗、記録が未登録の根拠を読んだとき。
+    pub async fn splits(&self, since: Option<VersionNo>) -> Result<Vec<SplitRecord>, Error> {
+        let mut out = Vec::new();
+        for r in self.backend.splits(since).await? {
+            out.push(SplitRecord {
+                version: r.version,
+                change: r.change,
+                individual: r.individual,
+                parts: r.parts,
+                basis: self.basis(r.basis).await?,
+                proposed_by: r.proposed_by,
+                decided_by: r.decided_by,
+                at: r.at,
+            });
+        }
+        out.sort_by_key(|r| r.version);
+        Ok(out)
+    }
+
+    /// 出典で振り分けた下書きを返す。読むだけで版を進めない。いまの版で元の個体に付く有効な行
+    /// （主語の位置・目的語の位置の両方）を、規則の出典に当てる。出典が 1 つに決まらない行は
+    /// `ambiguous`、どの規則にも当たらない行は `unassigned` に載せ、黙って選ばない。
+    ///
+    /// # Errors
+    /// バックエンドの失敗。
+    pub async fn plan_split(
+        &self,
+        individual: &IndividualId,
+        rules: Vec<SplitRule>,
+    ) -> Result<SplitPlan, Error> {
+        let x = individual.iri();
+        // 目的語の位置の検索口が無いので、全件を読んで絞る（下書きを作るときだけ）
+        let rows = self.backend.facts(&FactQuery::default(), None).await?;
+        let mut parts: Vec<SplitPart> = Vec::new();
+        for r in &rules {
+            if !parts.iter().any(|p| p.id == r.part) {
+                parts.push(SplitPart {
+                    id: r.part.clone(),
+                    facts: Vec::new(),
+                });
+            }
+        }
+        let mut plan = SplitPlan {
+            spec_parts: Vec::new(),
+            unassigned: Vec::new(),
+            ambiguous: Vec::new(),
+        };
+        for row in self.stored(rows).await? {
+            let f = &row.fact;
+            if !(*f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x)) {
+                continue;
+            }
+            let mut hits: Vec<IndividualId> = Vec::new();
+            for r in &rules {
+                let hit = match &r.source {
+                    SourceSelector::Record(rec) => f.source().record() == rec,
+                    SourceSelector::Location(rec, l) => {
+                        f.source().record() == rec && f.source().location() == l
+                    }
+                };
+                if hit && !hits.contains(&r.part) {
+                    hits.push(r.part.clone());
+                }
+            }
+            match hits.len() {
+                0 => plan.unassigned.push(row.key),
+                1 => {
+                    if let Some(p) = parts.iter_mut().find(|p| p.id == hits[0]) {
+                        p.facts.push(row.key);
+                    }
+                }
+                _ => plan.ambiguous.push((row.key, hits)),
+            }
+        }
+        plan.spec_parts = parts;
+        Ok(plan)
     }
 
     // ---- 衝突 ----
@@ -610,7 +809,42 @@ fn validate_candidates(cs: &[Candidate]) -> Result<(), Error> {
     if cs.is_empty() {
         return Err(Error::EmptyProposal);
     }
-    cs.iter().try_for_each(validate_candidate)
+    cs.iter().try_for_each(validate_candidate)?;
+    validate_splits_together(cs)
+}
+
+/// 同じ提案の中の分解どうしの検査。元の個体の重複、部分の重複、
+/// ある分解の部分が別の分解の元の個体になる形は、個体を黙って一つにまとめるので拒む。
+fn validate_splits_together(cs: &[Candidate]) -> Result<(), Error> {
+    let splits: Vec<&SplitSpec> = cs
+        .iter()
+        .filter_map(|c| match c {
+            Candidate::Split(sp) => Some(sp),
+            _ => None,
+        })
+        .collect();
+    let bad = |m: &str| Err(Error::InvalidInput(format!("分解: {m}")));
+    let mut originals = HashSet::new();
+    let mut parts = HashSet::new();
+    for sp in &splits {
+        if !originals.insert(&sp.individual) {
+            return bad("同じ提案で同じ個体を 2 回分解している");
+        }
+        for p in &sp.parts {
+            // 元の個体を部分として残すのは、その分解の中だけで許す
+            if p.id != sp.individual && !parts.insert(&p.id) {
+                return bad("別の分解と同じ部分を使っている");
+            }
+        }
+    }
+    for sp in &splits {
+        for p in &sp.parts {
+            if p.id != sp.individual && originals.contains(&p.id) {
+                return bad("部分が、同じ提案で分解される別の個体になっている");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_candidate(c: &Candidate) -> Result<(), Error> {
@@ -633,7 +867,38 @@ fn validate_candidate(c: &Candidate) -> Result<(), Error> {
             if a == b { Err(Error::SelfLink) } else { Ok(()) }
         }
         Candidate::RevokeIdentity { basis, .. } => check_basis(basis),
+        Candidate::Split(sp) => validate_split(sp),
     }
+}
+
+/// 分解の形の検査（保存先を読まずにわかるもの）。
+fn validate_split(sp: &SplitSpec) -> Result<(), Error> {
+    check_basis(&sp.basis)?;
+    let bad = |m: &str| Err(Error::InvalidInput(format!("分解: {m}")));
+    if sp.parts.len() < 2 {
+        return bad("部分は 2 つ以上");
+    }
+    let x = sp.individual.iri();
+    let mut ids = HashSet::new();
+    let mut keys = HashSet::new();
+    for p in &sp.parts {
+        if !ids.insert(&p.id) {
+            return bad("部分の個体が重複している");
+        }
+        if p.facts.is_empty() {
+            return bad("事実のない部分がある");
+        }
+        for k in &p.facts {
+            if !keys.insert(k) {
+                return bad("同じ事実が 2 つの部分に入っている");
+            }
+            let f = k.fact();
+            if !(*f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x)) {
+                return bad("元の個体に付いていない事実が入っている");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build_change_set(
@@ -653,6 +918,7 @@ fn build_change_set(
         retract_facts: Vec::new(),
         claims: Vec::new(),
         revokes: Vec::new(),
+        splits: Vec::new(),
         resolve_conflicts: Vec::new(),
         guards: Vec::new(),
     };
@@ -663,6 +929,10 @@ fn build_change_set(
     };
     for c in candidates {
         match c {
+            Candidate::Split(sp) => {
+                kind(ChangeKind::Split, &mut cs.kinds);
+                expand_split(sp, &mut cs);
+            }
             Candidate::AddFact(f) => {
                 kind(ChangeKind::Facts, &mut cs.kinds);
                 cs.add_facts.push(f.clone());
@@ -714,6 +984,50 @@ fn build_change_set(
         }
     }
     cs
+}
+
+/// 分解を、事実の取り下げと足し直し・系譜の記録・元の個体への前提に展開する。
+/// 元の個体を部分として残すとき、その部分の事実は取り下げない。目的語の位置の事実も、
+/// 主語と目的語の両方が元の個体の行も、同じ部分の IRI に置き換える（片方だけの置き換えはしない）。
+fn expand_split(sp: &SplitSpec, cs: &mut ChangeSet) {
+    let x = sp.individual.iri();
+    for part in sp.parts.iter().filter(|p| p.id != sp.individual) {
+        let to = part.id.iri();
+        for key in &part.facts {
+            let f = key.fact();
+            let subject = if *f.subject() == x {
+                to.clone()
+            } else {
+                f.subject().clone()
+            };
+            let object = match f.object() {
+                Term::Iri(i) if *i == x => Term::Iri(to.clone()),
+                o => o.clone(),
+            };
+            // 取り下げの根拠は出典でなければならない。説明の根拠のときは、行自身の出典を置き、
+            // 本当の根拠は分解の記録（`SplitRecord.basis`）が持つ
+            let basis = match &sp.basis {
+                Basis::Source(s) => s.clone(),
+                Basis::Statement(_) => f.source().clone(),
+            };
+            cs.retract_facts.push(RetractFact {
+                key: key.clone(),
+                basis,
+            });
+            cs.add_facts.push(Fact::new(
+                subject,
+                f.predicate().clone(),
+                object,
+                f.source().clone(),
+            ));
+        }
+    }
+    cs.splits.push(sp.clone());
+    // 元の個体に開いた衝突があれば、種別を問わず止める
+    cs.guards.push(ConflictGuard {
+        target: ConflictTarget::Individual(sp.individual.clone()),
+        kind: None,
+    });
 }
 
 #[cfg(test)]

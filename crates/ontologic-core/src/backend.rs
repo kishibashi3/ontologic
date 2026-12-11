@@ -10,7 +10,7 @@ use std::future::Future;
 
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, FactKey, IndividualId, Iri, LinkId,
-    Location, ProposalId, RecordId, Source, VersionNo,
+    Location, ProposalId, RecordId, Source, SplitSpec, VersionNo,
 };
 
 /// 生の出典。`Store` が記録の登録を確かめてから `Source` にする。
@@ -72,6 +72,7 @@ pub enum ChangeKind {
     TypeChange,
     IdentityClaim,
     IdentityRevoke,
+    Split,
 }
 
 /// 確定の履歴 1 件。追記のみ。どの種別の変更でも提案者と承認者を残す（#44）。
@@ -122,6 +123,10 @@ pub enum BackendError {
     NotFound(String),
     /// 同じ `FactKey` の有効な行がすでにある（契約 7）。
     AlreadyConfirmed,
+    /// 分解で、元の個体に付く有効な行が振り分けられずに残る（契約 10）。
+    SplitIncomplete(Vec<FactKey>),
+    /// 分解の部分の個体が、すでに事実か接続を持ったことがある（契約 10。黙った統合の禁止）。
+    PartExists(IndividualId),
     /// 候補の出典の記録が、このバックエンドに登録されていない（規範の核 第 3 項）。
     UnknownRecord(RecordId),
     /// 保存先の失敗。
@@ -141,6 +146,18 @@ impl fmt::Display for BackendError {
             Self::AlreadyRevoked(id) => write!(f, "接続 {} はすでに取り消し済みです", id.0),
             Self::NotFound(what) => write!(f, "見つかりません: {what}"),
             Self::AlreadyConfirmed => write!(f, "同じ事実がすでに有効です"),
+            Self::SplitIncomplete(keys) => {
+                write!(
+                    f,
+                    "分解で振り分けられていない事実が {} 件あります",
+                    keys.len()
+                )
+            }
+            Self::PartExists(i) => write!(
+                f,
+                "分解の部分 {} はすでに事実か接続を持っています",
+                i.iri().as_str()
+            ),
             Self::Storage(msg) => write!(f, "保存先の失敗: {msg}"),
         }
     }
@@ -313,10 +330,28 @@ pub struct ChangeSet {
     pub retract_facts: Vec<RetractFact>,
     pub claims: Vec<NewLink>,
     pub revokes: Vec<RevokeLink>,
+    /// 分解の系譜。事実の取り下げと足し直しは `retract_facts`・`add_facts` に展開済みで、ここは記録と、
+    /// 「元の個体に付く有効な行が残らない」「部分が新しい個体」の確かめ（契約 10）に使う。
+    pub splits: Vec<SplitSpec>,
     /// 提案に結び付いた衝突を同じ単位で閉じる指示。
     pub resolve_conflicts: Vec<(ConflictId, ResolutionRecord)>,
     /// 前提: これらの対象に開いた衝突が無い（破れていれば `OpenConflict`）。
     pub guards: Vec<ConflictGuard>,
+}
+
+/// 確定層から読んだ分解の記録（生の値）。系譜（元 → 部分）は事実ではなく、変更の記録として持つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawSplitRecord {
+    pub id: u64,
+    pub version: VersionNo,
+    pub change: ChangeId,
+    pub individual: IndividualId,
+    /// 部分と、そこへ移した（残した）事実の数。
+    pub parts: Vec<(IndividualId, usize)>,
+    pub basis: RawBasis,
+    pub proposed_by: ActorId,
+    pub decided_by: ActorId,
+    pub at: u64,
 }
 
 /// 索引の再構築に使う、記録と出所の対応。
@@ -328,7 +363,7 @@ pub struct RecordOrigin {
     pub is_current: Option<bool>,
 }
 
-/// バックエンドの必須の範囲（`docs/library-api.md` §7.2）。契約 1〜9 は適合試験で確かめる。
+/// バックエンドの必須の範囲（`docs/library-api.md` §7.2）。契約 1〜10 は適合試験で確かめる。
 ///
 /// ネイティブの `async fn` in trait は `dyn` にできないため、`Store<B: Backend>` で使う（決定の記録 0013）。
 pub trait Backend: Send + Sync {
@@ -427,6 +462,16 @@ pub trait Backend: Send + Sync {
         &self,
         since: Option<VersionNo>,
     ) -> impl Future<Output = Result<Vec<Change>, BackendError>> + Send;
+    /// 分解の記録。`since` より後の版のものを版の順に返す。
+    fn splits(
+        &self,
+        since: Option<VersionNo>,
+    ) -> impl Future<Output = Result<Vec<RawSplitRecord>, BackendError>> + Send;
+    /// この個体が、取り下げ済みを含めて事実の主語・目的語、または接続の端になったことがあるか（`PartExists` の確かめ）。
+    fn individual_seen(
+        &self,
+        id: &IndividualId,
+    ) -> impl Future<Output = Result<bool, BackendError>> + Send;
 
     fn attach_proposal(
         &self,
@@ -608,6 +653,12 @@ mod tests {
         async fn changes(&self, _: Option<VersionNo>) -> Result<Vec<Change>, BackendError> {
             Ok(vec![])
         }
+        async fn splits(&self, _: Option<VersionNo>) -> Result<Vec<RawSplitRecord>, BackendError> {
+            Ok(vec![])
+        }
+        async fn individual_seen(&self, _: &IndividualId) -> Result<bool, BackendError> {
+            Ok(false)
+        }
         async fn attach_proposal(&self, _: ConflictId, _: ProposalId) -> Result<(), BackendError> {
             unsupported()
         }
@@ -684,6 +735,7 @@ mod tests {
             retract_facts: vec![],
             claims: vec![],
             revokes: vec![],
+            splits: vec![],
             resolve_conflicts: vec![],
             guards: vec![],
         };
