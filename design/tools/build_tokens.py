@@ -189,6 +189,8 @@ PAIRS = [
     ("warning.fill", "bg.surface", 3.0, "注意のアイコン"),
     ("danger.fill", "bg.surface", 3.0, "エラーのアイコン"),
     ("success.fill", "bg.surface", 3.0, "成功のアイコン"),
+    ("text.default", "warning.bg", 4.5, "名前が同じ行の文字（問題解決）"),
+    ("text.default", "accent.bg", 4.5, "選んだ解き方・引いた原文の行の文字（問題解決）"),
 ]
 
 
