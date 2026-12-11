@@ -18,6 +18,16 @@
     <h1>案件ダッシュボード</h1>
     <p id="empty-state" role="status"></p>
     <div id="dashboard"></div>
+    <section>
+      <h2>記録の全文検索</h2>
+      <form id="record-search">
+        <label for="record-query">検索語</label>
+        <input type="search" id="record-query" required>
+        <button type="submit">検索</button>
+      </form>
+      <p id="record-search-status" role="status"></p>
+      <ul id="record-search-hits"></ul>
+    </section>
   </main>
 </body>
 </html>

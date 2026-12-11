@@ -5,7 +5,7 @@ use ontologic_core::{
     Store,
     model::{Location, RecordId},
     record_readers::{ReaderError, RecordReaders},
-    records::{IndexedRecord, RecordIndex, RecordVersion},
+    records::{IndexedRecord, RecordIndex, RecordSearchResult, RecordVersion},
 };
 use serde_json::{Value, json};
 
@@ -66,21 +66,20 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
             Ok((json!(records), true))
         }
         ("search", [query]) => {
-            let index = existing_index(&index_path)?;
-            let hits: Vec<_> = index
-                .search_versions(query, include_history)?
-                .into_iter()
-                .map(|hit| {
-                    json!({
-                        "id": hit.record.id.as_str(),
-                        "origin": hit.record.origin,
-                        "version": version_label(hit.record.version),
-                        "location": hit.part.location.as_str(),
-                        "text": hit.part.text,
-                    })
-                })
-                .collect();
-            Ok((json!(hits), true))
+            if !store_path.is_dir() {
+                return Err(
+                    format!("語彙ストアが見つかりません ({})", store_path.display()).into(),
+                );
+            }
+            let store = Store::open(store_path)?;
+            let result = search(&index_path, &store, query, include_history).await?;
+            if result.stale {
+                eprintln!(
+                    "検索索引が最新の記録に追いついていません（索引 {} 件、ストア {} 件。記録と出所の組）。record rebuild で再構築してください。",
+                    result.indexed_origins, result.store_origins
+                );
+            }
+            Ok((json!(hits_json(result)), true))
         }
         ("source", [id, location]) => {
             let index = existing_index(&index_path)?;
@@ -101,6 +100,38 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
         }
         _ => Err(usage().into()),
     }
+}
+
+pub(crate) async fn search(
+    index_path: &Path,
+    store: &Store<impl ontologic_core::backend::Backend>,
+    query: &str,
+    include_history: bool,
+) -> Result<RecordSearchResult, ReaderError> {
+    let mut index = if index_path.try_exists()? {
+        RecordIndex::open(index_path)?
+    } else {
+        RecordIndex::open(":memory:")?
+    };
+    index
+        .search_with_freshness(store, &RecordReaders::default(), query, include_history)
+        .await
+}
+
+pub(crate) fn hits_json(result: RecordSearchResult) -> Vec<Value> {
+    result
+        .hits
+        .into_iter()
+        .map(|hit| {
+            json!({
+                "id": hit.record.id.as_str(),
+                "origin": hit.record.origin,
+                "version": version_label(hit.record.version),
+                "location": hit.part.location.as_str(),
+                "text": hit.part.text,
+            })
+        })
+        .collect()
 }
 
 fn existing_index(path: &Path) -> Result<RecordIndex, ReaderError> {

@@ -8,13 +8,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use ontologic_core::{Error, Store, model::RecordId};
 
 use tokio::net::TcpListener;
 
-use crate::dashboard;
+use crate::{dashboard, records};
 
 const DASHBOARD: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/dashboard.js"));
@@ -51,6 +51,7 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
                 )
                 .route("/api/dashboard", get(dashboard_data))
                 .route("/records/{id}", get(record))
+                .route("/api/record-search", post(record_search))
                 .with_state(store_path)
                 .layer(middleware::from_fn(move |request: Request, next: Next| {
                     let valid_host = valid_host(request.headers(), &authority);
@@ -75,7 +76,30 @@ async fn dashboard_data(State(path): State<PathBuf>) -> Result<Response, Respons
     } else {
         dashboard::empty()
     };
-    let body = serde_json::to_vec(&data).map_err(read_error_response)?;
+    json_response(&data)
+}
+
+async fn record_search(State(path): State<PathBuf>, query: String) -> Result<Response, Response> {
+    if !path.try_exists().map_err(read_error_response)? {
+        return json_response(&serde_json::json!({
+            "stale": false, "indexed_origins": 0, "store_origins": 0, "hits": []
+        }));
+    }
+    let index_path = path.with_file_name("records.sqlite3");
+    let store = Store::open(path).map_err(open_error)?;
+    let result = records::search(&index_path, &store, &query, false)
+        .await
+        .map_err(read_error_response)?;
+    json_response(&serde_json::json!({
+        "stale": result.stale,
+        "indexed_origins": result.indexed_origins,
+        "store_origins": result.store_origins,
+        "hits": records::hits_json(result),
+    }))
+}
+
+fn json_response(data: &serde_json::Value) -> Result<Response, Response> {
+    let body = serde_json::to_vec(data).map_err(read_error_response)?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/json"),
@@ -227,6 +251,60 @@ mod tests {
                     .await
                     .unwrap_or_else(|response| response);
                 assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+                Ok(())
+            })
+    }
+
+    #[test]
+    fn record_search_reports_stale_empty_hits_until_rebuild()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ontologic_core::{record_readers::RecordReaders, records::RecordIndex};
+
+        let state = TestStore(
+            std::env::temp_dir().join(format!("ontologic-web-search-{}", std::process::id())),
+        );
+        std::fs::create_dir(&state.0)?;
+        let path = state.0.join("vocabulary");
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::open(&path)?;
+                store
+                    .register_record(NewRecord {
+                        body: b"Example record".to_vec(),
+                        origin: "example.txt".into(),
+                        content_hash: "web-search".into(),
+                    })
+                    .await?;
+                drop(store);
+
+                let search = || async {
+                    let response = record_search(State(path.clone()), "Example".into())
+                        .await
+                        .unwrap_or_else(|response| response);
+                    assert_eq!(response.status(), StatusCode::OK);
+                    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+                    let body = to_bytes(response.into_body(), 4096).await?;
+                    Ok::<serde_json::Value, Box<dyn std::error::Error>>(serde_json::from_slice(
+                        &body,
+                    )?)
+                };
+                let stale = search().await?;
+                assert_eq!(stale["stale"], true);
+                assert_eq!(stale["indexed_origins"], 0);
+                assert_eq!(stale["store_origins"], 1);
+                assert_eq!(stale["hits"], serde_json::json!([]));
+                assert!(!state.0.join("records.sqlite3").exists());
+
+                let store = Store::open(&path)?;
+                RecordIndex::open(state.0.join("records.sqlite3"))?
+                    .rebuild(&store, &RecordReaders::default())
+                    .await
+                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+                drop(store);
+                let fresh = search().await?;
+                assert_eq!(fresh["stale"], false);
+                assert_eq!(fresh["hits"][0]["text"], "Example record");
                 Ok(())
             })
     }
