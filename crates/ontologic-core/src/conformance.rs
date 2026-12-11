@@ -166,6 +166,7 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     concurrent_confirms_keep_one_active_row(&make).await;
     export_keeps_sources(&new().await).await;
     export_statements_read_back(&new().await).await;
+    export_layers_links_history(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -1204,5 +1205,216 @@ async fn export_statements_read_back<B: Backend>(c: &Ctx<B>) {
             .quads_for_pattern(None, Some(n("urn:test:name").as_ref()), None, None)
             .count();
         assert_eq!(asserted, usize::from(graphs), "{fmt:?}");
+    }
+}
+
+/// 層・接続・履歴・版の書き出し（#22 提案 2・4）。提案は断定せず、接続は `owl:sameAs` にせず、
+/// 履歴の入口から取り下げ済みの行と取り消した接続が読み戻せる。
+#[allow(
+    clippy::too_many_lines,
+    reason = "書き出しの層ごとの部品を 1 か所で読めるようにする"
+)]
+async fn export_layers_links_history<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{JsonLdProfileSet, RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNode, NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let a = c.ind("A", "tanaka");
+    let b = c.ind("B", "tanaka");
+    let d = c.ind("D", "tanaka");
+    let name = c.fact(&a, "name", "田中", "p.1").await;
+    let age = c.fact(&a, "age", "40", "p.2").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(name.clone()),
+        Candidate::AddFact(age),
+    ])
+    .await; // v1
+    c.propose_confirm(vec![Candidate::Retract {
+        key: name.key(),
+        basis: c.src("r2", "p.9").await,
+    }])
+    .await; // v2
+    let basis = Basis::Source(c.src("r1", "p.3").await);
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: a.clone(),
+        b: b.clone(),
+        basis: basis.clone(),
+    }])
+    .await; // v3
+    let link1 = amust(c.store.links(active(), None)).await[0].id;
+    c.propose_confirm(vec![Candidate::RevokeIdentity {
+        link: link1,
+        basis: Basis::Statement("別人".into()),
+    }])
+    .await; // v4
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: a.clone(),
+        b: d.clone(),
+        basis: basis.clone(),
+    }])
+    .await; // v5
+    // 開いた提案（確定していない）
+    let open = c.fact(&a, "proposedp", "未確認", "p.4").await;
+    amust(c.store.propose(
+        &c.alice,
+        vec![
+            Candidate::AddFact(open),
+            Candidate::ClaimIdentity {
+                a: b.clone(),
+                b: d.clone(),
+                basis: Basis::Statement("同じ人".into()),
+            },
+        ],
+    ))
+    .await;
+
+    let n = |s: &str| NamedNodeRef::new_unchecked(s).into_owned();
+    let load = |bytes: &[u8], rf: RdfFormat| {
+        let g = must(OxStore::new());
+        must(g.load_from_slice(RdfParser::from_format(rf), bytes));
+        g
+    };
+    let of_type = |g: &OxStore, cls: &str| -> Vec<NamedNode> {
+        g.quads_for_pattern(
+            None,
+            Some(n(&format!("{RDF}type")).as_ref()),
+            Some(n(&format!("{EX}{cls}")).as_ref().into()),
+            None,
+        )
+        .map(|q| match must(q).subject {
+            oxigraph::model::NamedOrBlankNode::NamedNode(x) => x,
+            other => panic!("名前つきでない: {other}"),
+        })
+        .collect()
+    };
+    let int_of = |g: &OxStore, s: &NamedNode, p: &str| -> Vec<String> {
+        g.quads_for_pattern(
+            Some(s.into()),
+            Some(n(&format!("{EX}{p}")).as_ref()),
+            None,
+            None,
+        )
+        .map(|q| match must(q).object {
+            T::Literal(l) => l.value().to_string(),
+            o => panic!("{o}"),
+        })
+        .collect()
+    };
+
+    for (fmt, rf, graphs) in [
+        (ExportFormat::Turtle, RdfFormat::Turtle, false),
+        (
+            ExportFormat::JsonLd,
+            RdfFormat::JsonLd {
+                profile: JsonLdProfileSet::empty(),
+            },
+            false,
+        ),
+        (ExportFormat::TriG, RdfFormat::TriG, true),
+        (ExportFormat::NQuads, RdfFormat::NQuads, true),
+    ] {
+        let now = amust(c.store.export(fmt, None)).await;
+        let past = amust(c.store.export(fmt, Some(VersionNo(1)))).await;
+        let hist = amust(c.store.export_history(fmt)).await;
+        // どのファイルにも、同一性を導く OWL の語が無い（規範の核 第 4 項）
+        for bytes in [&now, &past, &hist] {
+            let t = String::from_utf8_lossy(bytes);
+            assert!(
+                !t.contains("sameAs") && !t.contains("FunctionalProperty"),
+                "{fmt:?}"
+            );
+            assert!(
+                !t.contains("InverseFunctional") && !t.contains("hasKey"),
+                "{fmt:?}"
+            );
+        }
+
+        // いまの断面
+        let g = load(&now, rf);
+        let confirmed = of_type(&g, "ConfirmedFact");
+        assert_eq!(confirmed.len(), 1, "{fmt:?}"); // 取り下げ済みの 田中 は含めない
+        assert!(confirmed[0].as_str().contains(":e:row:"));
+        let proposed = of_type(&g, "ProposedFact");
+        assert_eq!(proposed.len(), 1, "{fmt:?}");
+        assert!(proposed[0].as_str().contains(":e:proposal:"));
+        assert!(!proposed[0].as_str().contains(":e:row:"));
+        assert!(!confirmed.contains(&proposed[0])); // 提案と確定は別のノード
+        assert_eq!(int_of(&g, &proposed[0], "proposalState"), vec!["Open"]);
+        assert_eq!(of_type(&g, "ProposedIdentityClaim").len(), 1, "{fmt:?}");
+        let links = of_type(&g, "IdentityLink");
+        assert_eq!(links.len(), 1, "{fmt:?}"); // 取り消した接続は含めない
+        assert!(int_of(&g, &links[0], "revoked").is_empty());
+        // 提案の段階の主張は接続にならない（接続は確定した 1 本だけ）
+        let doc = n("urn:ontologic:e:export");
+        assert_eq!(int_of(&g, &doc, "asOfVersion"), vec!["5"], "{fmt:?}");
+        // 提案の事実は断定の三つ組に出ない。確定した事実は、グラフのある形式にだけ出る
+        let asserted = |g: &OxStore, p: &str| {
+            g.quads_for_pattern(None, Some(n(p).as_ref()), None, None)
+                .count()
+        };
+        assert_eq!(asserted(&g, "urn:test:proposedp"), 0, "{fmt:?}");
+        assert_eq!(asserted(&g, "urn:test:age"), usize::from(graphs), "{fmt:?}");
+        if graphs {
+            // 層は名前つきグラフにも分かれる
+            let in_layer = |cls: &str, layer: &str| {
+                let node = of_type(&g, cls).remove(0);
+                g.quads_for_pattern(
+                    Some((&node).into()),
+                    None,
+                    None,
+                    Some(n(&format!("urn:ontologic:layer:{layer}")).as_ref().into()),
+                )
+                .count()
+                    > 0
+            };
+            assert!(in_layer("ConfirmedFact", "confirmed"));
+            assert!(in_layer("ProposedFact", "proposed"));
+        }
+
+        // 往復: 行の値が、保存した値と同じに読み戻せる
+        let stored = amust(c.store.facts(&FactQuery::default(), None)).await;
+        assert_eq!(stored.len(), 1);
+        let row = &confirmed[0];
+        assert_eq!(
+            int_of(&g, row, "introduced"),
+            vec![stored[0].introduced.0.to_string()]
+        );
+        assert_eq!(
+            int_of(&g, row, "change"),
+            vec![stored[0].change.0.to_string()]
+        );
+        assert!(int_of(&g, row, "retracted").is_empty());
+
+        // 版を指定した書き出しは、確定層だけで、版が書かれる
+        let gp = load(&past, rf);
+        assert_eq!(int_of(&gp, &doc, "asOfVersion"), vec!["1"], "{fmt:?}");
+        assert_eq!(of_type(&gp, "ConfirmedFact").len(), 2, "{fmt:?}");
+        assert!(of_type(&gp, "ProposedFact").is_empty());
+        assert!(of_type(&gp, "ProposedIdentityClaim").is_empty());
+
+        // 履歴: 取り下げ済みの行と取り消した接続が読み戻せる。提案は含まず、どの行も断定しない
+        let gh = load(&hist, rf);
+        let rows = of_type(&gh, "ConfirmedFact");
+        assert_eq!(rows.len(), 2, "{fmt:?}");
+        let retracted: Vec<_> = rows
+            .iter()
+            .filter(|r| !int_of(&gh, r, "retracted").is_empty())
+            .collect();
+        assert_eq!(retracted.len(), 1, "{fmt:?}");
+        assert_eq!(int_of(&gh, retracted[0], "retracted"), vec!["2"]);
+        assert_eq!(of_type(&gh, "IdentityLink").len(), 2, "{fmt:?}");
+        let revoked = of_type(&gh, "IdentityLink")
+            .into_iter()
+            .filter(|l| !int_of(&gh, l, "revoked").is_empty())
+            .count();
+        assert_eq!(revoked, 1, "{fmt:?}");
+        assert!(of_type(&gh, "ProposedFact").is_empty());
+        assert_eq!(asserted(&gh, "urn:test:name"), 0, "{fmt:?}");
+        assert_eq!(asserted(&gh, "urn:test:age"), 0, "{fmt:?}");
+        assert_eq!(int_of(&gh, &doc, "includesHistory"), vec!["true"]);
+        assert_eq!(int_of(&gh, &doc, "asOfVersion"), vec!["5"], "{fmt:?}");
     }
 }

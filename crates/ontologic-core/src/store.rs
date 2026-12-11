@@ -591,6 +591,14 @@ impl<B: Backend> Store<B> {
     pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error> {
         Ok(self.backend.export(fmt, at).await?)
     }
+
+    /// 取り下げ済みの行と取り消した接続を含む書き出し（履歴）。どの行も断定しない。
+    ///
+    /// # Errors
+    /// 保存先の失敗。
+    pub async fn export_history(&self, fmt: ExportFormat) -> Result<Vec<u8>, Error> {
+        Ok(self.backend.export_history(fmt).await?)
+    }
 }
 
 /// 集まりとして同じか（順序と重複を問わない）。

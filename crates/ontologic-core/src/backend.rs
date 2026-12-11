@@ -459,6 +459,12 @@ pub trait Backend: Send + Sync {
         fmt: ExportFormat,
         at: Option<VersionNo>,
     ) -> impl Future<Output = Result<Vec<u8>, BackendError>> + Send;
+
+    /// 取り下げ済みの行と取り消した接続を含む書き出し。どの行も断定しない。
+    fn export_history(
+        &self,
+        fmt: ExportFormat,
+    ) -> impl Future<Output = Result<Vec<u8>, BackendError>> + Send;
 }
 
 /// 同じ場所を指す `Location` の生の値から型へ（`Store` が使う）。
@@ -632,6 +638,9 @@ mod tests {
             _: ExportFormat,
             _: Option<VersionNo>,
         ) -> Result<Vec<u8>, BackendError> {
+            unsupported()
+        }
+        async fn export_history(&self, _: ExportFormat) -> Result<Vec<u8>, BackendError> {
             unsupported()
         }
     }
