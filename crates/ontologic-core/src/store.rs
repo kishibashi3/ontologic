@@ -306,7 +306,7 @@ impl<B: Backend> Store<B> {
         for c in cands {
             let Candidate::Split(sp) = c else { continue };
             // 元の個体に有効な接続があれば、同じ提案で取り消すまで拒む（部分として残す場合も）
-            let left: Vec<LinkId> = self
+            let active = self
                 .backend
                 .links(
                     LinkFilter {
@@ -315,13 +315,39 @@ impl<B: Backend> Store<B> {
                     },
                     None,
                 )
-                .await?
-                .into_iter()
+                .await?;
+            let left: Vec<LinkId> = active
+                .iter()
                 .map(|l| l.id)
                 .filter(|id| !revoked.contains(id))
                 .collect();
             if !left.is_empty() {
                 return Err(Error::SplitHasLinks(left));
+            }
+            // 取り消した接続の相手と部分をつなぎ直すときは、取り消した接続と同じ根拠を使えない
+            for l in active.into_iter().filter(|l| revoked.contains(&l.id)) {
+                let other = if l.a == sp.individual { &l.b } else { &l.a };
+                let old_basis = self.basis(l.basis).await?;
+                for c in cands {
+                    let Candidate::ClaimIdentity { a, b, basis } = c else {
+                        continue;
+                    };
+                    let part = if a == other {
+                        b
+                    } else if b == other {
+                        a
+                    } else {
+                        continue;
+                    };
+                    if *basis == old_basis
+                        && (*part == sp.individual || sp.parts.iter().any(|p| p.id == *part))
+                    {
+                        return Err(Error::SplitReusedBasis {
+                            link: l.id,
+                            part: part.clone(),
+                        });
+                    }
+                }
             }
         }
         // 分解された個体（部分として残したものを除く）に、新しい事実・接続を付けない

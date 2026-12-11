@@ -37,6 +37,9 @@ pub enum Error {
     PartExists(IndividualId),
     /// 分解する個体に有効な接続が付いている（同じ提案で取り消していない）。
     SplitHasLinks(Vec<LinkId>),
+    /// 同じ提案で取り消した接続（`link`）と同じ根拠で、その相手と部分（元の個体を残すときはそれ）を
+    /// つなぐ `ClaimIdentity` は付けられない。付け直しには新しい根拠が要る。
+    SplitReusedBasis { link: LinkId, part: IndividualId },
     /// 分解された個体に、新しい事実・接続は付けられない。`parts` は分解の部分。宛先を直す。
     SplitIndividual {
         individual: IndividualId,
