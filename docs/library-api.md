@@ -307,13 +307,14 @@ impl Store {
     pub async fn record(&self, id: &RecordId) -> Result<Record, Error>;
     pub async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, Error>; // 記録の ID と全出所（索引の再構築、§9.3）
     pub async fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, Error>;
-    pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG
+    pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG・Turtle
+    pub async fn export_history(&self, fmt: ExportFormat) -> Result<Vec<u8>, Error>; // 取り下げ済みの行・取り消した接続を含む。断定しない
 }
 ```
 
 - 断面は、これらの読み取りを呼ぶコードとして書ける（構想書 §10「断面定義はただのコード」）。バックエンドが SPARQL を持つときだけ、断面は名前つき SPARQL クエリを使える。ただし SPARQL は `Backend` の**任意の能力**（§7.3）で、`Store` の公開 API には出さない（原則「外部はアダプタで閉じる」）
 - 「記録なし」と「事実が無い」は、読み取りの結果で区別できる（`Term::NoRecord` の事実があるか、事実が無いか）
-- `export` は、版を指定した確定層を RDF（出典を落とさない形式）に書き出す。出典を落とす Turtle は、グラフ単位の書き出しとして別に扱う（#8 で書く）
+- `export` は、確定層（版を指定しなければいまの断面。取り下げ済みを含めない）と、現在の `Open` の提案を、事実ごとの `rdf:Statement` と出典のノードで書き出す（決定の記録 0041）。書き出した版を `asOfVersion` に書く。提案は断定せず、接続は `IdentityLink` で、`owl:sameAs` は出さない。`export_history` は取り下げ済みの行・取り消した接続を含み、どの行も断定しない
 
 ## 7. バックエンドの境界
 
@@ -375,6 +376,8 @@ pub trait Backend: Send + Sync {
 
     /// 確定層を書き出す（出典を落とさない形式）。
     async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, BackendError>;
+    /// 取り下げ済みの行と取り消した接続を含む書き出し。どの行も断定しない。
+    async fn export_history(&self, fmt: ExportFormat) -> Result<Vec<u8>, BackendError>;
 }
 ```
 
