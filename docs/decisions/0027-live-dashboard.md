@@ -20,6 +20,16 @@ CLI の Rust コードが、表示の要求ごとに起動ディレクトリの 
 
 作業用の断面に保存領域を設けず、再読み込みのたびに現在の案件を表示する。型の件数は IRI の組から数えるので、同じ型の出典が増えても個体数は増えない。提案と問題は読み取り時の状態を表示する。発行の操作と版の固定は後続の PR で扱う。
 
+作業用の画面は単一の利用者の端末を前提とする。待ち受けはループバックに限る。同じ端末のほかのプロセスも、記録 ID を指定して `/records/{id}` から原文を取得できる。
+
+読み取りの要求も RocksDB を読み書きモードで開き、その要求の間は排他ロックを保持する。別の CLI プロセスがロックを保持している場合は、画面の要求に HTTP 503 と再読み込みの案内を返す。画面が読み出している間に CLI が開こうとした場合も、CLI はロックを取得できない。Oxigraph の読み取り専用モードは、書き込みプロセスと併用すると未定義動作になるため使用しない。
+
+## 計測手順
+
+[#131 の CI](https://github.com/kishibashi3/ontologic/actions/runs/48743826416) に記録された 36.350 ms は、test プロファイルで `Store::in_memory()` に登録した合成データを使う。合成個体の登録後、断面の生成と JSON への変換を計測した。永続ストアを開く時間とブラウザーの描画時間は計測範囲外である。元の条件は #131 の head `2152220ce0708e49c088bee8021b5cb27ea0d815` で `cargo test -p ontologic-cli measure_dashboard -- --nocapture` を実行すると再現できる。
+
+Chromium で再計測する場合は、案件のディレクトリで `ontologic --no-open` を起動し、表示された URL を Chromium で開く。DevTools の Performance で、ページの再読み込みから型別件数の描画までと、型を展開してから出典一覧の描画までを別々に記録する。同じ案件で繰り返し、各区間の中央値を取る。[#131 の PR 本文](https://github.com/kishibashi3/ontologic/pull/131) にある Chromium の値には、元のトレースと計測の開始・終了条件の記録がない。
+
 読み手は案件ダッシュボードを実装、レビュー、保守するエンジニア。
 
-@codex-coder [bridge-codex2] (operator-supervised)
+`@codex-coder` [bridge-codex2] (operator-supervised)

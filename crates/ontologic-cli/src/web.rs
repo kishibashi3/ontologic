@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use axum::{
     Router,
     extract::{Path, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::get,
@@ -53,10 +53,7 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
                 .route("/records/{id}", get(record))
                 .with_state(store_path)
                 .layer(middleware::from_fn(move |request: Request, next: Next| {
-                    let valid_host = request
-                        .headers()
-                        .get(header::HOST)
-                        .is_some_and(|host| host == authority.as_str());
+                    let valid_host = valid_host(request.headers(), &authority);
                     async move {
                         if valid_host {
                             next.run(request).await
@@ -69,14 +66,16 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
         })
 }
 
-async fn dashboard_data(State(path): State<PathBuf>) -> Result<Response, StatusCode> {
-    let data = if path.try_exists().map_err(read_error)? {
-        let store = Store::open(path).map_err(read_error)?;
-        dashboard::generate(&store).await.map_err(read_error)?
+async fn dashboard_data(State(path): State<PathBuf>) -> Result<Response, Response> {
+    let data = if path.try_exists().map_err(read_error_response)? {
+        let store = Store::open(path).map_err(open_error)?;
+        dashboard::generate(&store)
+            .await
+            .map_err(read_error_response)?
     } else {
         dashboard::empty()
     };
-    let body = serde_json::to_vec(&data).map_err(read_error)?;
+    let body = serde_json::to_vec(&data).map_err(read_error_response)?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/json"),
@@ -87,18 +86,15 @@ async fn dashboard_data(State(path): State<PathBuf>) -> Result<Response, StatusC
         .into_response())
 }
 
-async fn record(
-    State(path): State<PathBuf>,
-    Path(id): Path<String>,
-) -> Result<Response, StatusCode> {
-    let id = RecordId::new(id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    if !path.try_exists().map_err(read_error)? {
-        return Err(StatusCode::NOT_FOUND);
+async fn record(State(path): State<PathBuf>, Path(id): Path<String>) -> Result<Response, Response> {
+    let id = RecordId::new(id).map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+    if !path.try_exists().map_err(read_error_response)? {
+        return Err(StatusCode::NOT_FOUND.into_response());
     }
-    let store = Store::open(path).map_err(read_error)?;
+    let store = Store::open(path).map_err(open_error)?;
     let record = store.record(&id).await.map_err(|error| match error {
-        Error::NotFound(_) => StatusCode::NOT_FOUND,
-        error => read_error(error),
+        Error::NotFound(_) => StatusCode::NOT_FOUND.into_response(),
+        error => read_error_response(error),
     })?;
     Ok((
         [
@@ -111,7 +107,126 @@ async fn record(
         .into_response())
 }
 
-fn read_error(error: impl std::fmt::Display) -> StatusCode {
+fn valid_host(headers: &HeaderMap, authority: &str) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    hosts.next().is_some_and(|host| host == authority) && hosts.next().is_none()
+}
+
+fn open_error(error: Error) -> Response {
+    // Store exposes RocksDB's error as text. Match the lock diagnostics emitted
+    // by the pinned RocksDB version, including fcntl contention on Linux.
+    if let Error::Backend(message) = &error
+        && (message.starts_with("IO error: lock hold by current process")
+            || (message.starts_with("IO error: While lock file")
+                && (message.ends_with("Resource temporarily unavailable")
+                    || message.ends_with("Permission denied"))))
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CACHE_CONTROL, "no-store")],
+            "別の処理が案件のストアを使用中です。処理が終わってから再読み込みしてください。",
+        )
+            .into_response();
+    }
+    read_error_response(error)
+}
+
+fn read_error_response(error: impl std::fmt::Display) -> Response {
     eprintln!("案件のデータを読み出せませんでした。({error})");
-    StatusCode::INTERNAL_SERVER_ERROR
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use ontologic_core::backend::NewRecord;
+
+    use super::*;
+
+    #[test]
+    fn host_must_match_listener_authority() {
+        let authority = "127.0.0.1:12345";
+        let mut headers = HeaderMap::new();
+        assert!(!valid_host(&headers, authority));
+        headers.insert(
+            header::HOST,
+            header::HeaderValue::from_static("example.invalid"),
+        );
+        assert!(!valid_host(&headers, authority));
+        headers.insert(
+            header::HOST,
+            header::HeaderValue::from_static("127.0.0.1:12345"),
+        );
+        assert!(valid_host(&headers, authority));
+        headers.append(
+            header::HOST,
+            header::HeaderValue::from_static("example.invalid"),
+        );
+        assert!(!valid_host(&headers, authority));
+    }
+
+    #[test]
+    fn record_download_and_locked_store() -> Result<(), Box<dyn std::error::Error>> {
+        struct TestStore(PathBuf);
+        impl Drop for TestStore {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let path = TestStore(
+            std::env::temp_dir().join(format!("ontologic-web-record-{}", std::process::id())),
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::open(&path.0)?;
+                let body = b"Original bytes\x00\xff";
+                let id = store
+                    .register_record(NewRecord {
+                        body: body.to_vec(),
+                        origin: "record.txt".into(),
+                        content_hash: "record-test".into(),
+                    })
+                    .await?;
+                let busy = record(State(path.0.clone()), Path(id.as_str().into()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert!(
+                    std::str::from_utf8(&to_bytes(busy.into_body(), 1024).await?)?
+                        .contains("使用中")
+                );
+                let busy = dashboard_data(State(path.0.clone()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+                drop(store);
+
+                let download = record(State(path.0.clone()), Path(id.as_str().into()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(download.status(), StatusCode::OK);
+                assert_eq!(
+                    download.headers()[header::CONTENT_TYPE],
+                    "application/octet-stream"
+                );
+                assert_eq!(
+                    download.headers()[header::CONTENT_DISPOSITION],
+                    "attachment"
+                );
+                assert_eq!(download.headers()[header::CACHE_CONTROL], "no-store");
+                assert_eq!(to_bytes(download.into_body(), 1024).await?.as_ref(), body);
+
+                let missing = record(State(path.0.clone()), Path("missing".into()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+                let invalid = record(State(path.0.clone()), Path(String::new()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+                Ok(())
+            })
+    }
 }

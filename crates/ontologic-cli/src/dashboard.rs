@@ -206,8 +206,10 @@ mod tests {
     use std::{error::Error, time::Instant};
 
     use ontologic_core::{
-        backend::NewRecord,
-        model::{Actor, Approver, Fact, Location},
+        backend::{ConflictKind, ConflictTarget, NewConflict, NewRecord},
+        model::{
+            Actor, Approver, Fact, IndividualId, LinkId, Location, Namespace, TypeChange, TypeId,
+        },
     };
 
     use super::*;
@@ -328,6 +330,80 @@ mod tests {
                 assert_eq!(item["decided_by"][0]["id"], "urn:test:reviewer");
                 assert_eq!(item["sources"][0]["record"], record.as_str());
                 assert_eq!(item["decided_by"][0]["sources"][0]["location"], "line:2");
+                Ok(())
+            })
+    }
+
+    #[test]
+    fn problems_show_sources_from_candidates_and_conflict_basis() -> Result<(), Box<dyn Error>> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::in_memory()?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: b"Synthetic conflict fixture".to_vec(),
+                        origin: "conflict.txt".into(),
+                        content_hash: "conflict-fixture".into(),
+                    })
+                    .await?;
+                let mut sources = Vec::new();
+                for line in 1..=8 {
+                    sources.push(
+                        store
+                            .source(&record, Location::new(format!("line:{line}"))?)
+                            .await?,
+                    );
+                }
+                let type_id = TypeId::new("task")?;
+                let predicate = Iri::new("urn:test:label")?;
+                let fact = |value: &str, source: &Source| {
+                    Fact::new(
+                        type_id.iri(),
+                        predicate.clone(),
+                        Term::Literal(Literal::Plain(value.into())),
+                        source.clone(),
+                    )
+                };
+                let namespace = Namespace::new("fixture")?;
+                let a = IndividualId::new(namespace.clone(), "a")?;
+                let b = IndividualId::new(namespace, "b")?;
+                let candidates = vec![
+                    Candidate::Retract {
+                        key: fact("old", &sources[0]).key(),
+                        basis: sources[1].clone(),
+                    },
+                    Candidate::ChangeType(TypeChange {
+                        type_id: type_id.clone(),
+                        add: vec![fact("new type", &sources[2])],
+                        retract: vec![fact("old type", &sources[3]).key()],
+                        basis: sources[4].clone(),
+                    }),
+                    Candidate::ClaimIdentity {
+                        a,
+                        b,
+                        basis: Basis::Source(sources[5].clone()),
+                    },
+                    Candidate::RevokeIdentity {
+                        link: LinkId(1),
+                        basis: Basis::Source(sources[6].clone()),
+                    },
+                ];
+                let conflict = store
+                    .open_conflict(NewConflict {
+                        target: ConflictTarget::Type(type_id.iri()),
+                        kind: ConflictKind::TypeMismatch,
+                        candidates,
+                        basis: vec![Basis::Source(sources[7].clone())],
+                    })
+                    .await?;
+                let expected: Vec<_> = (1..=8)
+                .map(|line| json!({"record": record.as_str(), "location": format!("line:{line}")}))
+                .collect();
+                assert_eq!(
+                    generate(&store).await?["problems"],
+                    json!([{"id": conflict.0, "sources": expected}])
+                );
                 Ok(())
             })
     }
