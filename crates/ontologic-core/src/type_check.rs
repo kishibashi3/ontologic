@@ -216,8 +216,8 @@ impl<B: Backend> Store<B> {
     /// 型の適合の結果を衝突としてキューに出す。事実は変えず、確定を止めない。最新を読む。
     ///
     /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語。出典は問わない）の、
-    /// 同じ側・同じ期待の型・同じ種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。候補は事実の `Retract`
-    /// （根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
+    /// 同じ側・同じ期待の型・同じ種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。候補は、出典違いのすべての事実の `Retract`
+    /// を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
     ///
     /// # Errors
     /// バックエンドの失敗。
@@ -241,20 +241,25 @@ impl<B: Backend> Store<B> {
             }
         }
         // 出典だけが違う同じ三つ組は 1 件の衝突にまとめる。まとめた衝突の候補は、出典違いのすべての事実の `Retract` を並べる
-        let mut groups: Vec<(String, Vec<TypeIssue>)> = Vec::new();
+        // 組の添字を引いて、まとめを O(n) にする（先頭から探すと O(n×k)）。出す順は最初に現れた順。
+        let mut groups: Vec<Vec<TypeIssue>> = Vec::new();
+        let mut index: BTreeMap<String, usize> = BTreeMap::new();
         for i in self.check_types(None).await? {
             let (kind, head) = describe(&i);
             let key = issue_key(&kind, &head, &i.fact, &view);
             if seen.contains(&key) {
                 continue;
             }
-            match groups.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, v)) => v.push(i),
-                None => groups.push((key, vec![i])),
+            match index.get(&key) {
+                Some(&at) => groups[at].push(i),
+                None => {
+                    index.insert(key, groups.len());
+                    groups.push(vec![i]);
+                }
             }
         }
         let mut out = Vec::new();
-        for (_, issues) in groups {
+        for issues in groups {
             let i = &issues[0];
             let (kind, head) = describe(i);
             let others: String = issues[1..]

@@ -418,16 +418,43 @@ fn the_merged_conflict_offers_a_retract_for_every_source() {
             .into_iter()
             .find(|c| c.id == ids[0])
             .unwrap();
-        let keys: Vec<_> = c
+        let retracts: Vec<_> = c
             .candidates
             .iter()
             .filter_map(|c| match c {
-                Candidate::Retract { key, .. } => Some(key.clone()),
+                Candidate::Retract { key, basis } => Some((key.clone(), basis.clone())),
                 _ => None,
             })
             .collect();
-        assert_eq!(keys.len(), 2);
-        assert!(keys.contains(&f1.key()) && keys.contains(&f2.key()));
+        assert_eq!(retracts.len(), 2);
+        // 各 Retract の根拠は、その事実自身の出典
+        for f in [&f1, &f2] {
+            assert!(
+                retracts
+                    .iter()
+                    .any(|(k, b)| *k == f.key() && b == f.source()),
+                "事実 {:?} の Retract の根拠が、その事実の出典でない",
+                f.source().location().as_str()
+            );
+        }
+        // 根拠の文に、別の出典（2 件目）の記録と位置が入る
+        let statement = c
+            .basis
+            .iter()
+            .find_map(|b| match b {
+                Basis::Statement(s) => Some(s.clone()),
+                _ => None,
+            })
+            .expect("根拠の文");
+        let other = format!(
+            "{} {}",
+            f2.source().record().as_str(),
+            f2.source().location().as_str()
+        );
+        assert!(
+            statement.contains(&format!("同じ事実の別の出典: {other}")),
+            "根拠の文に別の出典が無い: {statement}"
+        );
     });
 }
 
@@ -447,8 +474,8 @@ fn a_type_added_after_version_v_is_not_used_when_reading_v() {
     });
 }
 
-#[test]
-fn types_follow_a_two_step_chain_of_confirmed_links() {
+/// A〜B と B〜C の 2 本の接続を `order` の順に確定し、A〜B〜C をたどって c の型が合うことを確かめる。
+fn two_step_chain(order: [(usize, usize); 2]) {
     block_on(async {
         let t = setup().await;
         let (a, b, c, org) = (ind("A", "x"), ind("B", "x"), ind("C", "x"), ind("A", "org"));
@@ -456,14 +483,15 @@ fn types_follow_a_two_step_chain_of_confirmed_links() {
         t.typed(&a, PERSON).await;
         t.add(&c.iri(), AFFIL, Term::Iri(org.iri())).await; // c は型が無い
         assert!(!t.store.check_types(None).await.unwrap().is_empty());
-        for (x, y) in [(&a, &b), (&b, &c)] {
+        let nodes = [&a, &b, &c];
+        for (x, y) in order {
             let id = t
                 .store
                 .propose(
                     &t.alice,
                     vec![Candidate::ClaimIdentity {
-                        a: x.clone(),
-                        b: y.clone(),
+                        a: nodes[x].clone(),
+                        b: nodes[y].clone(),
                         basis: Basis::statement("同じ人").unwrap(),
                     }],
                 )
@@ -474,4 +502,15 @@ fn types_follow_a_two_step_chain_of_confirmed_links() {
         // A〜B〜C をたどって c が Person になる
         assert!(t.store.check_types(None).await.unwrap().is_empty());
     });
+}
+
+#[test]
+fn types_follow_a_two_step_chain_of_confirmed_links() {
+    two_step_chain([(0, 1), (1, 2)]); // A〜B → B〜C
+}
+
+#[test]
+fn types_follow_a_two_step_chain_confirmed_in_the_other_order() {
+    // B〜C → A〜B。後から確定した A〜B で、A の型が C へ 2 段で届く（木が星形にならない順）
+    two_step_chain([(1, 2), (0, 1)]);
 }
