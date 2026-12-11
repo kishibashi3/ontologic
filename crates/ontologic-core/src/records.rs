@@ -272,7 +272,7 @@ impl RecordIndex {
         Ok(())
     }
 
-    /// 現行版を一覧にする。
+    /// 現行版と版が不明な記録を一覧にする。
     ///
     /// # Errors
     /// 索引を読み取れない場合。
@@ -280,14 +280,14 @@ impl RecordIndex {
         self.list_versions(false)
     }
 
-    /// 現行版を一覧にする。`include_history` を指定すると旧版と版が不明な記録も返す。
+    /// 現行版と版が不明な記録を一覧にする。`include_history` を指定すると旧版も返す。
     ///
     /// # Errors
     /// 索引を読み取れない場合。
     pub fn list_versions(&self, include_history: bool) -> Result<Vec<IndexedRecord>, ReaderError> {
         let mut statement = self.connection.prepare(
             "SELECT id, origin, version FROM record_versions
-             WHERE ?1 OR version = 'current' ORDER BY origin, id",
+             WHERE ?1 OR version IN ('current', 'unknown') ORDER BY origin, id",
         )?;
         statement
             .query_map([include_history], indexed_record)?
@@ -303,7 +303,7 @@ impl RecordIndex {
         self.search_versions(query, false)
     }
 
-    /// `include_history` を指定すると旧版と版が不明な記録も検索する。
+    /// `include_history` を指定すると旧版も検索する。既定では現行版と版が不明な記録を対象とする。
     ///
     /// # Errors
     /// 索引を読み取れない場合。
@@ -328,7 +328,7 @@ impl RecordIndex {
         let sql = format!(
             "SELECT r.id, r.origin, r.version, p.location, p.body FROM parts p
              JOIN record_versions r ON r.key = p.record_key
-             WHERE ({filter}) AND (?1 OR r.version = 'current')
+             WHERE ({filter}) AND (?1 OR r.version IN ('current', 'unknown'))
              ORDER BY r.origin, r.id, p.key"
         );
         let mut statement = self.connection.prepare(&sql)?;
@@ -422,14 +422,14 @@ mod tests {
         tx.commit()?;
 
         let records = index.list()?;
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].origin, "single.txt");
-        assert_eq!(records[0].version, RecordVersion::Current);
-        assert_eq!(index.search("searchable")?.len(), 1);
-        let history = index.search_versions("searchable", true)?;
-        assert_eq!(history.len(), 3);
-        assert_eq!(history[0].record.version, RecordVersion::Unknown);
-        assert_eq!(history[1].record.version, RecordVersion::Unknown);
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].version, RecordVersion::Unknown);
+        assert_eq!(records[1].version, RecordVersion::Unknown);
+        assert_eq!(records[2].origin, "single.txt");
+        assert_eq!(records[2].version, RecordVersion::Current);
+        let hits = index.search("searchable")?;
+        assert!(hits.iter().map(|hit| &hit.record).eq(&records));
+        assert_eq!(index.search_versions("searchable", true)?, hits);
         Ok(())
     }
 

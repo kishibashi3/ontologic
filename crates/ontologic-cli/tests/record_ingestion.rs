@@ -232,3 +232,44 @@ fn rebuild_recovers_all_paths_and_locations_from_the_store() -> Result<(), Reade
     }
     Ok(())
 }
+
+#[test]
+fn legacy_versions_are_listed_and_searchable_as_unknown() -> Result<(), ReaderError> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path =
+        std::env::temp_dir().join(format!("ontologic-records-{}-{nonce}", std::process::id()));
+    fs::create_dir(&path)?;
+    let workspace = Workspace(path);
+    let input = workspace.0.join("input");
+    fs::create_dir(&input)?;
+    let document = input.join("legacy.txt");
+    fs::write(&document, "first needle")?;
+    let first = workspace.run(&["ingest", "state", "input"], true)?;
+    fs::write(&document, "second needle")?;
+    let second = workspace.run(&["ingest", "state", "input"], true)?;
+
+    // 版の管理を導入する前の索引には、現行版の対応表とビューがない。
+    rusqlite::Connection::open(workspace.0.join("state/records.sqlite3"))?
+        .execute_batch("DROP VIEW record_versions; DROP TABLE current_records;")?;
+
+    let listed = workspace.run(&["list", "state"], true)?;
+    let hits = workspace.run(&["search", "state", "needle"], true)?;
+    for result in [&listed, &hits] {
+        let records = result.as_array().ok_or("結果が配列ではありません")?;
+        assert_eq!(records.len(), 2);
+        for imported in [&first, &second] {
+            assert!(records.iter().any(|record| {
+                record["id"] == imported["records"][0]["id"] && record["version"] == "不明"
+            }));
+        }
+    }
+    assert_eq!(
+        workspace.run(&["list", "state", "--include-history"], true)?,
+        listed
+    );
+    assert_eq!(
+        workspace.run(&["search", "state", "needle", "--include-history"], true)?,
+        hits
+    );
+    Ok(())
+}

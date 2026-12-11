@@ -18,5 +18,8 @@ ontologic-core = { path = "../ontologic-core" }
 oxigraph = { version = "0.5.14", features = ["rdf-12"] }
 sha2 = "0.10"
 
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+
 [lints]
 workspace = true
