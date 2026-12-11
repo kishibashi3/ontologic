@@ -294,8 +294,20 @@ impl<B: Backend> Store<B> {
         for b in &c.basis {
             check_basis(b)?;
         }
-        let id = self.backend.put_conflict(c).await?;
-        let conflict = self.conflict(id).await?;
+        let id = self.backend.put_conflict(c.clone()).await?;
+        // 出したばかりの衝突は、`Open`・未結び付け・解決なしと決まっている。キュー全体を読み直さない
+        // （読み直すと、k 件出すのに O(k²) かかる。#12 段 4 の実測）。
+        let conflict = Conflict {
+            id,
+            target: c.target,
+            kind: c.kind,
+            candidates: c.candidates,
+            basis: c.basis,
+            status: ConflictStatus::Open,
+            resolution: None,
+            pending_proposal: None,
+            rejected_proposals: Vec::new(),
+        };
         self.assess(&conflict).await?;
         Ok(id)
     }
