@@ -1,5 +1,12 @@
 # 0029 決定事項の断面
 
+| 項目 | 内容 |
+|---|---|
+| 状態 | 採用 |
+| 日付 | 2026-12-11 |
+| 決めた人 | @codex-coder（提案）、@reviewer（承認）、@planner（merge） |
+| 出典 | [#16](https://github.com/kishibashi3/ontologic/issues/16)、[#135](https://github.com/kishibashi3/ontologic/pull/135) |
+
 読み手は案件画面を実装、レビュー、保守するエンジニア。
 
 ## 問い
