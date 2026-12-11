@@ -184,6 +184,10 @@ async function refresh(): Promise<void> {
   content.replaceChildren();
   try {
     const response = await fetch("/api/dashboard");
+    if (response.status === 503) {
+      status.textContent = await response.text();
+      return;
+    }
     if (!response.ok) throw new Error(String(response.status));
     const data: Dashboard = await response.json();
     if (data.version === null) {
