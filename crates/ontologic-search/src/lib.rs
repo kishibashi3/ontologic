@@ -13,7 +13,7 @@ use ontologic_core::Store;
 use ontologic_core::backend::Backend;
 use ontologic_core::model::RecordId;
 use ontologic_core::record_readers::RecordReaders;
-use tantivy::collector::TopDocs;
+use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{BooleanQuery, Query, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TantivyDocument, TextFieldIndexing,
@@ -29,6 +29,8 @@ pub enum Error {
     Index(String),
     /// ストアの失敗。
     Store(ontologic_core::Error),
+    /// 原文を文字列にできない（出所の拡張子に合う reader が失敗した）。索引は変わらない。
+    Read { origin: String, message: String },
 }
 
 impl std::fmt::Display for Error {
@@ -36,6 +38,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Index(m) => write!(f, "索引の失敗: {m}"),
             Error::Store(e) => write!(f, "ストアの失敗: {e}"),
+            Error::Read { origin, message } => write!(f, "原文を読めない（{origin}）: {message}"),
         }
     }
 }
@@ -63,6 +66,10 @@ pub struct SearchIndex {
     body: Field,
 }
 
+/// 注意: 索引の設定（`WithFreqs`・tokenizer）は、索引を作るときに管理ファイルへ書かれる。#127 より前に作った
+/// ディスク上の索引は `Basic`（出現回数なし）のままで、`open_in_dir` で開くと、スコアは出現回数を見ない（同点が増える）。
+/// 反映するには、索引を消して `create_in_dir` から作り直す。
+///
 /// 本文の tokenizer の名前。1〜2 文字の n-gram（小文字化）。
 /// 既定の tokenizer は語の区切りで切るため、空白で区切らない日本語がほぼ検索できない（長い連なりは索引にも入らない）。
 /// n-gram にすると、1〜2 文字の連なりが索引に入り、部分一致の検索になる（索引は大きくなる）。
@@ -75,7 +82,7 @@ fn schema() -> Schema {
     let body = TextOptions::default().set_indexing_options(
         TextFieldIndexing::default()
             .set_tokenizer(BODY_TOKENIZER)
-            .set_index_option(IndexRecordOption::Basic),
+            .set_index_option(IndexRecordOption::WithFreqs),
     );
     b.add_text_field("body", body);
     b.build()
@@ -141,15 +148,30 @@ impl SearchIndex {
         Self::from_index(index)
     }
 
-    /// 索引の中身を捨て、ストアの記録から作り直す。作り直した記録の数を返す。
-    ///
-    /// 記録は ID の順に、書き込みを 1 スレッドで入れる（同点の検索結果の順が、作り直しのたびに変わらないようにする）。
-    /// 本文は、出所の拡張子に合う `RecordReaders`（txt・md・pdf・xlsx など）で文字列にする。読めない原文は、UTF-8 なら
-    /// そのまま、そうでなければ本文を空にして（ID と出所だけで）索引に入れる。同じ ID が複数の出所を持つとき、出所は文書の値として全部持つ。
+    /// 索引の中身を捨て、ストアの記録から作り直す（既定の `RecordReaders`）。作り直した記録の数を返す。
+    /// reader を足したいときは `rebuild_with`。
     ///
     /// # Errors
-    /// ストアか Tantivy の失敗。
+    /// ストア・Tantivy の失敗、原文を読めないとき（`Error::Read`）。
     pub async fn rebuild<B: Backend>(&self, store: &Store<B>) -> Result<usize> {
+        self.rebuild_with(store, &RecordReaders::default()).await
+    }
+
+    /// `rebuild` に、利用者の `RecordReaders`（`set` で足した reader を含む）を渡す。
+    ///
+    /// 記録は ID の順に、書き込みを 1 スレッドで入れる（同点の検索結果の順が、作り直しのたびに変わらないようにする）。
+    /// 本文は、出所の拡張子に合う reader（txt・md・pdf・xlsx など）で文字列にする。**reader が失敗したら `Error::Read` を
+    /// 返して作り直しを止める**（`RecordIndex::rebuild` と同じ扱い）。途中までの書き込みは commit しないので、索引は
+    /// 作り直しの前のまま残る。拡張子に合う reader が無い原文は、UTF-8 ならそのまま、そうでなければ本文を空にして
+    /// （ID と出所だけで）索引に入れる。同じ ID が複数の出所を持つとき、出所は文書の値として全部持つ。
+    ///
+    /// # Errors
+    /// ストア・Tantivy の失敗、原文を読めないとき（`Error::Read`）。
+    pub async fn rebuild_with<B: Backend>(
+        &self,
+        store: &Store<B>,
+        readers: &RecordReaders,
+    ) -> Result<usize> {
         let mut origins: std::collections::BTreeMap<String, BTreeSet<String>> =
             std::collections::BTreeMap::new();
         for (id, origin) in store.record_origins().await? {
@@ -158,7 +180,6 @@ impl SearchIndex {
                 .or_default()
                 .insert(origin);
         }
-        let readers = RecordReaders::default();
         let mut writer = self
             .index
             .writer_with_num_threads::<TantivyDocument>(1, 50_000_000)
@@ -172,7 +193,7 @@ impl SearchIndex {
             for o in os {
                 doc.add_text(self.origin, o);
             }
-            doc.add_text(self.body, body_text(&readers, os, &rec.body));
+            doc.add_text(self.body, body_text(readers, os, &rec.body)?);
             writer.add_document(doc).map_err(ix)?;
         }
         writer.commit().map_err(ix)?;
@@ -181,7 +202,7 @@ impl SearchIndex {
     }
 
     /// 本文の検索（部分一致）。空白で区切った各語を、1〜2 文字の連なり（1 文字の語は 1 文字）の積で探し、全部の語を含む
-    /// 記録の ID を、スコアの高い順（同点は ID の順）に最大 `limit` 件返す。連なりの順序は見ないので、語の中の文字が
+    /// 記録の ID を、スコア（BM25。連なりの出現回数を見る）の高い順（同点は ID の順）に最大 `limit` 件返す。同点が `limit` の境目にあっても ID の順で選ぶ（ヒットが多いと、全ヒットのスコアを取るので遅くなる）。連なりの順序は見ないので、語の中の文字が
     /// 別の場所に散らばって一致することがある（誤って一致する側に倒れる）。`limit` が 0 か検索語が空なら空。
     ///
     /// # Errors
@@ -198,7 +219,7 @@ impl SearchIndex {
             for g in grams {
                 clauses.push(Box::new(TermQuery::new(
                     Term::from_field_text(self.body, &g),
-                    IndexRecordOption::Basic,
+                    IndexRecordOption::WithFreqs,
                 )));
             }
         }
@@ -207,17 +228,24 @@ impl SearchIndex {
         }
         let q = BooleanQuery::intersection(clauses);
         let searcher = self.reader.searcher();
+        // 上位 limit 件の境目で同点の結果が、セグメントの並びで落ちないように、境目と同じスコアの結果を全部取ってから
+        // (スコア, ID) の順に並べ、limit 件に切る。
+        let total = searcher.search(&q, &Count).map_err(ix)?;
         let hits = searcher
-            .search(&q, &TopDocs::with_limit(limit).order_by_score())
+            .search(&q, &TopDocs::with_limit(total.max(1)).order_by_score())
             .map_err(ix)?;
-        let mut out: Vec<(f32, String)> = Vec::with_capacity(hits.len());
-        for (score, addr) in hits {
+        let cutoff = hits
+            .get(limit.saturating_sub(1))
+            .map_or(f32::NEG_INFINITY, |h| h.0);
+        let mut out: Vec<(f32, String)> = Vec::new();
+        for (score, addr) in hits.into_iter().take_while(|h| h.0 >= cutoff) {
             let doc: TantivyDocument = searcher.doc(addr).map_err(ix)?;
             if let Some(v) = doc.get_first(self.id).and_then(|v| v.as_str()) {
                 out.push((score, v.to_string()));
             }
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        out.truncate(limit);
         Ok(out.into_iter().map(|(_, id)| id).collect())
     }
 
@@ -267,19 +295,23 @@ impl SearchIndex {
     }
 }
 
-fn body_text(readers: &RecordReaders, origins: &BTreeSet<String>, body: &[u8]) -> String {
+fn body_text(readers: &RecordReaders, origins: &BTreeSet<String>, body: &[u8]) -> Result<String> {
     for o in origins {
-        if let Some(Ok(texts)) = readers.reader_for(Path::new(o)).map(|r| r.read(body)) {
-            return texts
+        if let Some(reader) = readers.reader_for(Path::new(o)) {
+            let texts = reader.read(body).map_err(|e| Error::Read {
+                origin: o.clone(),
+                message: e.to_string(),
+            })?;
+            return Ok(texts
                 .into_iter()
                 .map(|t| t.text)
                 .collect::<Vec<_>>()
-                .join("\n");
+                .join("\n"));
         }
     }
-    std::str::from_utf8(body)
+    Ok(std::str::from_utf8(body)
         .map(str::to_string)
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -335,8 +367,108 @@ mod tests {
         // 空の検索語・limit 0
         assert!(idx.search("", 10)?.is_empty());
         assert!(idx.search("banana", 0)?.is_empty());
+        // 同点（本文が同じ）は ID の順で、limit の境目でも ID の小さい方が残る
+        let same = SearchIndex::in_ram()?;
+        let t = Store::in_memory()?;
+        for (n, id) in ["c", "a", "b"].iter().enumerate() {
+            block_on(t.register_record(NewRecord {
+                body: b"same text".to_vec(),
+                origin: format!("{n}.txt"),
+                content_hash: format!("h-{id}"),
+            }))?;
+        }
+        block_on(same.rebuild(&t))?;
+        assert_eq!(same.search("same", 2)?, vec!["h-a", "h-b"]);
+        assert_eq!(same.search("same", 10)?, vec!["h-a", "h-b", "h-c"]);
         assert_eq!(idx.search("durian", 10)?.len(), 1);
         assert!(idx.search("nothing", 10)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn search_orders_ties_by_id_across_segments() -> std::result::Result<(), Error> {
+        // 2 回 commit してセグメントを 2 つに分ける（h-b を先に、h-a を後に）。同点（本文が同じ）の結果は、
+        // セグメントの並び（DocAddress）ではなく ID の順で選ばれる。
+        let idx = SearchIndex::in_ram()?;
+        let mut writer = idx
+            .index
+            .writer_with_num_threads::<TantivyDocument>(1, 50_000_000)
+            .map_err(ix)?;
+        for id in ["h-b", "h-a"] {
+            let mut doc = TantivyDocument::default();
+            doc.add_text(idx.id, id);
+            doc.add_text(idx.body, "same text");
+            writer.add_document(doc).map_err(ix)?;
+            writer.commit().map_err(ix)?;
+        }
+        idx.reader.reload().map_err(ix)?;
+        assert!(idx.reader.searcher().segment_readers().len() >= 2);
+        assert_eq!(idx.search("same", 1)?, vec!["h-a"]);
+        assert_eq!(idx.search("same", 2)?, vec!["h-a", "h-b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_stops_on_reader_failure_and_keeps_the_old_index()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let s = store_with_records()?;
+        let dir = tmp("reader-failure")?;
+        let before = {
+            let idx = SearchIndex::create_in_dir(&dir)?;
+            block_on(idx.rebuild(&s))?;
+            idx.dump()?
+        };
+        // 拡張子 .txt の reader は UTF-8 を要求する。UTF-8 でない .txt は読めない。
+        block_on(s.register_record(NewRecord {
+            body: vec![0xff, 0xfe],
+            origin: "bad.txt".into(),
+            content_hash: "h-bad".into(),
+        }))?;
+        {
+            let idx = SearchIndex::open_in_dir(&dir)?;
+            assert!(matches!(block_on(idx.rebuild(&s)), Err(Error::Read { .. })));
+        }
+        // 開き直した索引（ディスクの内容）が、作り直しの前のまま
+        let reopened = SearchIndex::open_in_dir(&dir)?;
+        assert_eq!(reopened.dump()?, before);
+        assert_eq!(reopened.search("banana", 10)?.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_with_uses_the_readers_given() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        use ontologic_core::model::Location;
+        use ontologic_core::record_readers::{ReaderError, RecordReader, RecordText};
+        struct Fixed;
+        impl RecordReader for Fixed {
+            fn read(&self, body: &[u8]) -> std::result::Result<Vec<RecordText>, ReaderError> {
+                Ok(vec![RecordText {
+                    location: Location::new("L1")?,
+                    // 原文と違う語を返す（reader が使われたかを区別できる）
+                    text: format!("qqq {}", body.len()),
+                }])
+            }
+        }
+        let s = Store::in_memory()?;
+        block_on(s.register_record(NewRecord {
+            body: b"xyz".to_vec(),
+            origin: "a.custom".into(),
+            content_hash: "h-custom".into(),
+        }))?;
+        let mut readers = RecordReaders::default();
+        readers.set("custom", Fixed);
+        let idx = SearchIndex::in_ram()?;
+        block_on(idx.rebuild_with(&s, &readers))?;
+        assert_eq!(idx.search("qqq", 10)?, vec!["h-custom"]);
+        // 原文の語は入らない
+        assert!(idx.search("xyz", 10)?.is_empty());
+        // 既定の reader（.custom は読めない拡張子）では、UTF-8 の原文がそのまま入る
+        let idx2 = SearchIndex::in_ram()?;
+        block_on(idx2.rebuild(&s))?;
+        assert_eq!(idx2.search("xyz", 10)?, vec!["h-custom"]);
+        assert!(idx2.search("qqq", 10)?.is_empty());
         Ok(())
     }
 
