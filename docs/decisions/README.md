@@ -66,6 +66,7 @@
 
 | [0021](0021-embedded-pm-vocabulary.md) | バイナリに同梱した標準語彙の出力と利用者の対応づけ | 採用 |
 | [0022](0022-vocab-store-implementation.md) | 語彙ストアの実装: 行ノードの写し方、保存形、衝突のガード、取り消しの提案者 | 採用 |
+| [0025](0025-standard-vocabulary-recovery.md) | 標準語彙の提案の回復 | 採用 |
 
 ---
 

@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::error::Error;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use ontologic_core::{
     Store,
-    backend::{Backend, NewRecord, ProposalState},
+    backend::{Backend, NewRecord, Proposal, ProposalState},
     model::{Actor, Approver, Candidate, Fact, Iri, Literal, Location, RecordId, Term},
 };
 use oxigraph::io::{RdfFormat, RdfParser};
@@ -20,10 +20,6 @@ const VERSION_INFO: &str = "http://www.w3.org/2002/07/owl#versionInfo";
 const PROPOSER: &str = "agent:ontologic:standard-vocabulary";
 
 pub(crate) fn initialize() -> Result<(), Box<dyn Error>> {
-    if !io::stdin().is_terminal() {
-        eprintln!("標準入力が端末に接続されていないため、標準語彙の初回投入を省略します。");
-        return Ok(());
-    }
     let workspace = std::env::current_dir()?.join(".ontologic");
     tokio::runtime::Builder::new_current_thread()
         .build()?
@@ -34,7 +30,13 @@ pub(crate) fn initialize() -> Result<(), Box<dyn Error>> {
 
 enum Prompt<'a> {
     Install(&'a str),
-    Recover,
+    Recover {
+        proposed_version: &'a str,
+        bundled_version: &'a str,
+        proposed_hash: &'a str,
+        bundled_hash: &'a str,
+        remaining: usize,
+    },
 }
 
 enum Approval {
@@ -48,10 +50,9 @@ async fn initialize_workspace(
     mut approve: impl FnMut(Prompt<'_>) -> Result<Approval, Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let store_path = workspace.join("vocabulary");
-    let quads = RdfParser::from_format(RdfFormat::Turtle)
-        .for_slice(STANDARD_VOCABULARY)
-        .collect::<Result<Vec<_>, _>>()?;
+    let quads = parse_vocabulary(STANDARD_VOCABULARY)?;
     let version = vocabulary_version(&quads)?;
+    let bundled_hash = format!("{:x}", Sha256::digest(STANDARD_VOCABULARY));
     let (store, mut approved) = if store_path.try_exists()? {
         (Store::open(&store_path)?, None)
     } else {
@@ -62,15 +63,7 @@ async fn initialize_workspace(
         (Store::open(&store_path)?, Some(approver))
     };
 
-    // Check under the store lock, including when another startup created it during the prompt.
-    if store
-        .changes(None)
-        .await?
-        .iter()
-        .any(|change| change.proposed_by.as_str() == PROPOSER)
-    {
-        return Ok(());
-    }
+    // Read and resolve pending proposals under the store lock.
     let pending = store
         .proposals(ProposalState::Open)
         .await?
@@ -78,20 +71,40 @@ async fn initialize_workspace(
         .filter(|proposal| proposal.proposed_by.as_str() == PROPOSER)
         .collect::<Vec<_>>();
     let proposer = Actor::agent(PROPOSER)?;
-    if let Some(proposal) = pending.first() {
-        match approve(Prompt::Recover)? {
+    if store
+        .changes(None)
+        .await?
+        .iter()
+        .any(|change| change.proposed_by.as_str() == PROPOSER)
+    {
+        // Also handles an interruption immediately after confirmation.
+        withdraw_pending(&store, &pending, &proposer).await?;
+        return Ok(());
+    }
+    if let Some((proposal, remaining)) = pending.split_first() {
+        let (proposed_version, proposed_hash) = proposal_vocabulary(&store, proposal).await?;
+        let approval = approve(Prompt::Recover {
+            proposed_version: &proposed_version,
+            bundled_version: &version,
+            proposed_hash: &proposed_hash,
+            bundled_hash: &bundled_hash,
+            remaining: remaining.len(),
+        })?;
+        match approval {
             Approval::Defer => return Ok(()),
             Approval::Restart => {
-                for proposal in pending {
-                    store.withdraw(proposal.id, &proposer).await?;
-                }
+                withdraw_pending(&store, &pending, &proposer).await?;
                 approved = None;
             }
             Approval::Confirm(approver) => {
+                if proposed_hash != bundled_hash {
+                    return Err("同梱語彙と SHA-256 が一致しない提案は確定できません。".into());
+                }
                 let change = store
                     .confirm(proposal.id, &approver)
                     .await
                     .map_err(|error| format!("標準語彙の提案を確定できませんでした。({error})"))?;
+                withdraw_pending(&store, remaining, &proposer).await?;
                 eprintln!(
                     "中断した標準語彙の提案をストアの版 {} として確定しました。",
                     change.version.0
@@ -113,7 +126,7 @@ async fn initialize_workspace(
         .register_record(NewRecord {
             body: STANDARD_VOCABULARY.to_vec(),
             origin: ORIGIN.into(),
-            content_hash: format!("{:x}", Sha256::digest(STANDARD_VOCABULARY)),
+            content_hash: bundled_hash,
         })
         .await?;
     let mut candidates = Vec::new();
@@ -134,6 +147,42 @@ async fn initialize_workspace(
         change.version.0
     );
     Ok(())
+}
+
+async fn withdraw_pending(
+    store: &Store<impl Backend>,
+    pending: &[Proposal],
+    proposer: &Actor,
+) -> Result<(), Box<dyn Error>> {
+    for proposal in pending {
+        store.withdraw(proposal.id, proposer).await?;
+        eprintln!("標準語彙の提案 {} を取り下げました。", proposal.id.0);
+    }
+    Ok(())
+}
+
+async fn proposal_vocabulary(
+    store: &Store<impl Backend>,
+    proposal: &Proposal,
+) -> Result<(String, String), Box<dyn Error>> {
+    let Some(Candidate::AddFact(fact)) = proposal.candidates.first() else {
+        return Err("標準語彙の提案の出典を特定できません。".into());
+    };
+    let record_id = fact.source().record();
+    if !proposal.candidates.iter().all(|candidate| {
+        matches!(candidate, Candidate::AddFact(fact) if fact.source().record() == record_id)
+    }) {
+        return Err("標準語彙の提案の出典が一致しません。".into());
+    }
+    let record = store.record(record_id).await?;
+    let version = vocabulary_version(&parse_vocabulary(&record.body)?)?;
+    Ok((version, record.content_hash))
+}
+
+fn parse_vocabulary(body: &[u8]) -> Result<Vec<Quad>, oxigraph::io::RdfSyntaxError> {
+    RdfParser::from_format(RdfFormat::Turtle)
+        .for_slice(body)
+        .collect()
 }
 
 fn vocabulary_version(quads: &[Quad]) -> Result<String, Box<dyn Error>> {
@@ -202,21 +251,49 @@ fn ask_approver(
         Prompt::Install(version) => {
             writeln!(output, "標準語彙 v{version} を確定してよいですか？")?;
         }
-        Prompt::Recover => loop {
-            write!(
+        Prompt::Recover {
+            proposed_version,
+            bundled_version,
+            proposed_hash,
+            bundled_hash,
+            remaining,
+        } => {
+            writeln!(
                 output,
-                "中断した標準語彙の提案があります。確定するには y、取り下げてやり直すには r、見送るには空欄を入力してください: "
+                "中断した標準語彙 v{proposed_version} の提案があります。"
             )?;
-            output.flush()?;
-            let mut choice = String::new();
-            input.read_line(&mut choice)?;
-            match choice.trim() {
-                "" => return Ok(Approval::Defer),
-                "r" => return Ok(Approval::Restart),
-                "y" => break,
-                _ => {}
+            let matches_bundle = proposed_hash == bundled_hash;
+            if !matches_bundle {
+                writeln!(
+                    output,
+                    "SHA-256 が一致しません。提案 v{proposed_version}: {proposed_hash} / 同梱 v{bundled_version}: {bundled_hash}"
+                )?;
             }
-        },
+            if matches_bundle && remaining > 0 {
+                writeln!(
+                    output,
+                    "この提案を確定すると、残りの標準語彙の提案を取り下げます。"
+                )?;
+            }
+            loop {
+                if matches_bundle {
+                    write!(output, "この提案を確定するには y、")?;
+                }
+                write!(
+                    output,
+                    "標準語彙の提案をすべて取り下げてやり直すには r、見送るには空欄を入力してください: "
+                )?;
+                output.flush()?;
+                let mut choice = String::new();
+                input.read_line(&mut choice)?;
+                match choice.trim() {
+                    "" => return Ok(Approval::Defer),
+                    "r" => return Ok(Approval::Restart),
+                    "y" if matches_bundle => break,
+                    _ => {}
+                }
+            }
+        }
     }
 
     loop {
@@ -366,7 +443,7 @@ mod tests {
 
                     for _ in 0..2 {
                         initialize_workspace(&workspace.0, |prompt| {
-                            assert!(matches!(prompt, Prompt::Recover));
+                            assert!(matches!(prompt, Prompt::Recover { .. }));
                             Ok(Approval::Defer)
                         })
                         .await?;
@@ -379,8 +456,8 @@ mod tests {
                     }
 
                     initialize_workspace(&workspace.0, |prompt| match prompt {
-                        Prompt::Recover if restart => Ok(Approval::Restart),
-                        Prompt::Recover | Prompt::Install(_) => test_approval(),
+                        Prompt::Recover { .. } if restart => Ok(Approval::Restart),
+                        Prompt::Recover { .. } | Prompt::Install(_) => test_approval(),
                     })
                     .await?;
                     let store = Store::open(&store_path)?;
@@ -403,6 +480,120 @@ mod tests {
     }
 
     #[test]
+    fn recovery_withdraws_duplicate_proposals_and_preserves_other_actors()
+    -> Result<(), Box<dyn Error>> {
+        for already_confirmed in [false, true] {
+            let workspace = Workspace::new()?;
+            let store_path = workspace.0.join("vocabulary");
+            tokio::runtime::Builder::new_current_thread()
+                .build()?
+                .block_on(async {
+                    let failed = initialize_workspace(&workspace.0, |_| {
+                        Ok(Approval::Confirm(Approver::human(Actor::human(PROPOSER)?)?))
+                    })
+                    .await;
+                    assert!(failed.is_err());
+                    let store = Store::open(&store_path)?;
+                    let original = &store.proposals(ProposalState::Open).await?[0];
+                    let duplicate = store
+                        .propose(&Actor::agent(PROPOSER)?, original.candidates.clone())
+                        .await?;
+                    let unrelated = store
+                        .propose(&Actor::agent("test-other")?, original.candidates.clone())
+                        .await?;
+                    if already_confirmed {
+                        let Approval::Confirm(approver) = test_approval()? else {
+                            panic!("試験用の承認者が必要です");
+                        };
+                        store.confirm(original.id, &approver).await?;
+                    }
+                    drop(store);
+
+                    initialize_workspace(&workspace.0, |prompt| {
+                        assert!(!already_confirmed);
+                        assert!(matches!(prompt, Prompt::Recover { remaining: 1, .. }));
+                        test_approval()
+                    })
+                    .await?;
+                    let store = Store::open(&store_path)?;
+                    let changes = store.changes(None).await?;
+                    assert_eq!(changes.len(), 1);
+                    assert_eq!(changes[0].proposal, original.id);
+                    let open = store.proposals(ProposalState::Open).await?;
+                    assert_eq!(open.len(), 1);
+                    assert_eq!(open[0].id, unrelated);
+                    let withdrawn = store.proposals(ProposalState::Withdrawn).await?;
+                    assert_eq!(withdrawn.len(), 1);
+                    assert_eq!(withdrawn[0].id, duplicate);
+                    Ok::<(), Box<dyn Error>>(())
+                })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_displays_stored_version_and_blocks_different_hash() -> Result<(), Box<dyn Error>> {
+        let workspace = Workspace::new()?;
+        let store_path = workspace.0.join("vocabulary");
+        std::fs::create_dir(&store_path)?;
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let old_body = format!("<{ONTOLOGY}> <{VERSION_INFO}> \"0.0.1\" .").into_bytes();
+                let old_hash = format!("{:x}", Sha256::digest(&old_body));
+                let bundled_hash = format!("{:x}", Sha256::digest(STANDARD_VOCABULARY));
+                let store = Store::open(&store_path)?;
+                let quads = parse_vocabulary(&old_body)?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: old_body,
+                        origin: ORIGIN.into(),
+                        content_hash: old_hash.clone(),
+                    })
+                    .await?;
+                let mut candidates = Vec::new();
+                for quad in quads {
+                    candidates.push(Candidate::AddFact(
+                        sourced_fact(&store, &record, quad).await?,
+                    ));
+                }
+                let old = store.propose(&Actor::agent(PROPOSER)?, candidates).await?;
+                drop(store);
+
+                let mut output = Vec::new();
+                initialize_workspace(&workspace.0, |prompt| {
+                    ask_approver(prompt, &mut &b"y\n\n"[..], &mut output)
+                })
+                .await?;
+                let message = String::from_utf8(output)?;
+                assert!(message.contains("提案 v0.0.1"));
+                assert!(message.contains(&old_hash));
+                assert!(message.contains(&bundled_hash));
+                assert!(message.contains("SHA-256 が一致しません"));
+                assert!(
+                    initialize_workspace(&workspace.0, |_| test_approval())
+                        .await
+                        .is_err()
+                );
+
+                let store = Store::open(&store_path)?;
+                assert!(store.changes(None).await?.is_empty());
+                assert_eq!(store.proposals(ProposalState::Open).await?[0].id, old);
+                drop(store);
+
+                initialize_workspace(&workspace.0, |prompt| match prompt {
+                    Prompt::Recover { .. } => Ok(Approval::Restart),
+                    Prompt::Install(_) => test_approval(),
+                })
+                .await?;
+                let store = Store::open(&store_path)?;
+                assert_eq!(store.changes(None).await?.len(), 1);
+                assert_eq!(store.proposals(ProposalState::Withdrawn).await?[0].id, old);
+                Ok(())
+            })
+    }
+
+    #[test]
     fn approver_can_retry_after_entering_proposer_id() -> Result<(), Box<dyn Error>> {
         let input = format!("{PROPOSER}\ntest-owner\n");
         let mut output = Vec::new();
@@ -422,7 +613,10 @@ mod tests {
             .block_on(async {
                 initialize_workspace(&parent, |_| test_approval()).await?;
                 let vocabulary = Store::open(&child)?;
-                assert!(Store::open(&child).is_err());
+                let locked =
+                    initialize_workspace(&parent, |_| panic!("ロック中のストアで承認を求めました"))
+                        .await;
+                assert!(locked.is_err());
                 for command in ["issues", "proposals"] {
                     let output =
                         ontologic_core::run_issue_workflow(&workspace.0, &[command.to_owned()])?;
