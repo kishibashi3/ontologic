@@ -116,6 +116,7 @@ fn main() {
             let t0 = Instant::now();
             let hits = idx.search(&q, 10).expect("search");
             let t1 = Instant::now();
+            assert_eq!(hits.len(), 1, "検索語 {q} のヒットが 1 件でない");
             let rec = RecordId::new(hits[0].clone()).expect("id");
             let facts = s.facts_by_source(&rec, None, None).await.expect("q");
             let t2 = Instant::now();
