@@ -134,6 +134,20 @@ function renderDecisions(items: Decision[]): HTMLElement {
   return section;
 }
 
+function stakeholderTitle(id: Item["id"]): string {
+  const value = String(id);
+  const parts = /^urn:ontologic:ind:([^:]*):([^:]*)$/.exec(value);
+  if (!parts) return value;
+
+  try {
+    const namespace = decodeURIComponent(parts[1]);
+    const name = decodeURIComponent(parts[2]);
+    return namespace + "." + name;
+  } catch {
+    return value;
+  }
+}
+
 function renderStakeholders(types: Dashboard["types"]): HTMLElement {
   const section = document.createElement("section");
   const heading = document.createElement("h2");
@@ -155,7 +169,7 @@ function renderStakeholders(types: Dashboard["types"]): HTMLElement {
       section.append(empty);
     }
     for (const member of members) {
-      section.append(renderFields(String(member.id), [["種類の出典", [member]]]));
+      section.append(renderFields(stakeholderTitle(member.id), [["種類の出典", [member]]]));
     }
   }
   return section;

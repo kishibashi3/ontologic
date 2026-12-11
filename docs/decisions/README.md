@@ -70,6 +70,7 @@
 | [0026](0026-record-version-visibility.md) | 記録一覧と全文検索の版 | 採用 |
 | [0027](0027-live-dashboard.md) | 案件ダッシュボードのライブ生成 | 採用 |
 | [0028](0028-live-work-items.md) | 課題・宿題の断面 | 採用 |
+| [0030](0030-live-stakeholders.md) | 関係者の表示名と出典 | レビュー中 |
 
 ---
 
