@@ -8,7 +8,7 @@
 //! Oxigraph は同期 API なので、各操作は `await` を挟まずに終わる（メモリ内ストア）。永続ストアで実行器を
 //! 塞がないための隔て方（`spawn_blocking` 等）は、永続化を使うときにこのアダプタの側で足す（決定の記録 0013）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -90,6 +90,9 @@ fn tail_num(iri: &str) -> u64 {
 struct Batch {
     adds: Vec<Quad>,
     dels: Vec<Quad>,
+    /// `set` で足した (主語, 述語)。`unset` が、足していない組のときに `adds` を走査しないための索引
+    /// （全件の走査を毎回すると、1 回の確定の時間が件数の 2 乗で伸びる。#101）。
+    set_keys: HashSet<(String, String)>,
 }
 
 type Props = HashMap<String, String>;
@@ -388,6 +391,8 @@ impl OxigraphBackend {
         value: impl Into<String>,
     ) -> BResult<()> {
         self.unset(b, n, name)?;
+        b.set_keys
+            .insert((n.as_str().to_string(), pred(name).as_str().to_string()));
         b.adds.push(Quad::new(
             n.clone(),
             pred(name),
@@ -400,9 +405,13 @@ impl OxigraphBackend {
     fn unset(&self, b: &mut Batch, n: &NamedNode, name: &str) -> BResult<()> {
         // 同じ書き込みの中で先に足した値は、足した列から外す
         let p = pred(name);
-        let subject: NamedOrBlankNode = n.clone().into();
-        b.adds
-            .retain(|q| !(q.subject == subject && q.predicate == p));
+        if b.set_keys
+            .remove(&(n.as_str().to_string(), p.as_str().to_string()))
+        {
+            let subject: NamedOrBlankNode = n.clone().into();
+            b.adds
+                .retain(|q| !(q.subject == subject && q.predicate == p));
+        }
         let subject_ref: NamedOrBlankNodeRef<'_> = n.into();
         for q in self.store.quads_for_pattern(
             Some(subject_ref),
