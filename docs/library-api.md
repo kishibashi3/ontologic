@@ -248,6 +248,7 @@ impl Store {
     pub async fn proposals(&self, state: ProposalState) -> Result<Vec<Proposal>, Error>;
     pub async fn conflicts(&self, status: ConflictStatus) -> Result<Vec<Conflict>, Error>;
     pub async fn record(&self, id: &RecordId) -> Result<Record, Error>;
+    pub async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, Error>; // 記録の ID と全出所（索引の再構築、§9.3）
     pub async fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, Error>;
     pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG
 }
