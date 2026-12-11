@@ -85,7 +85,8 @@ impl RecordIndex {
                  key INTEGER PRIMARY KEY, record_key INTEGER NOT NULL REFERENCES records(key),
                  location TEXT NOT NULL, body TEXT NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS record_parts ON parts(record_key);
+             DROP INDEX IF EXISTS record_parts;
+             CREATE INDEX IF NOT EXISTS record_parts_by_location ON parts(record_key, location);
              CREATE INDEX IF NOT EXISTS parts_with_nul ON parts(key)
                  WHERE instr(body, char(0)) > 0;
              CREATE VIRTUAL TABLE IF NOT EXISTS part_search USING fts5(
@@ -469,6 +470,26 @@ mod tests {
             origin: origin.into(),
             content_hash: format!("{:x}", Sha256::digest(body)),
         }))
+    }
+
+    /// #189: 1 つの記録に行が多くても、`text_at` は位置を索引で引く（記録の行を全部走査しない）。
+    #[test]
+    fn text_at_looks_up_location_by_index() -> rusqlite::Result<()> {
+        let index = RecordIndex::open(":memory:")?;
+        let mut statement = index.connection.prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT DISTINCT p.body FROM parts p JOIN records r ON r.key = p.record_key
+             WHERE r.id = ?1 AND p.location = ?2 ORDER BY p.body",
+        )?;
+        let plan: Vec<String> = statement
+            .query_map(params!["r", "l"], |row| row.get::<_, String>(3))?
+            .collect::<Result<_, _>>()?;
+        assert!(
+            plan.iter()
+                .any(|d| d.contains("record_parts_by_location") && d.contains("location=?")),
+            "位置を索引で引いていない: {plan:?}"
+        );
+        Ok(())
     }
 
     #[test]
