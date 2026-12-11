@@ -168,6 +168,8 @@ pub struct LinkFilter {
 pub enum ExportFormat {
     NQuads,
     TriG,
+    /// 単一グラフ。事実は `rdf:Statement`（断定しない）と出典のノードで書く。断定の三つ組は入れない。
+    Turtle,
     JsonLd,
 }
 

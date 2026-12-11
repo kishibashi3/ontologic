@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use oxigraph::io::{JsonLdProfileSet, RdfFormat};
-use oxigraph::model::vocab::rdf;
+use oxigraph::model::vocab::{rdf, xsd};
 use oxigraph::model::{
     GraphName, GraphNameRef, Literal as OxLiteral, NamedNode, NamedOrBlankNode,
     NamedOrBlankNodeRef, Quad, Term as OxTerm, TermRef,
@@ -32,6 +32,8 @@ use crate::model::{
 use crate::wire;
 
 const NS: &str = "urn:ontologic:";
+/// 書き出しの語彙。利用者の述語（`NS` の `p:` 以下）と衝突しない名前空間に置く。
+const EXPORT_NS: &str = "urn:ontologic:export#";
 
 type BResult<T> = Result<T, BackendError>;
 
@@ -1199,15 +1201,25 @@ impl OxigraphBackend {
     }
 
     fn export_now(&self, fmt: ExportFormat, at: Option<VersionNo>) -> BResult<Vec<u8>> {
-        // 事実ごとに、出典を名前にしたグラフへ入れる。出典を落とさない。
+        // 事実ごとに行のノード（`rdf:Statement`。主張を断定しない）を作り、出典のノードを付ける（#22 提案 1）。
+        // 断定の三つ組は、グラフ名で出典を持てる TriG・N-Quads にだけ、出典ごとのグラフに入れる。
         let out = OxStore::new().map_err(st)?;
         let named = |s: &str| NamedNode::new(s.to_string()).map_err(st);
-        for r in self.rows_where(self.nodes_of("Row")?, at)? {
-            let graph = named(&format!(
+        let ont = |s: &str| named(&format!("{EXPORT_NS}{s}"));
+        let int = |n: u64| OxLiteral::new_typed_literal(n.to_string(), xsd::INTEGER);
+        let has_graphs = matches!(fmt, ExportFormat::NQuads | ExportFormat::TriG);
+        let mut nodes = self.nodes_of("Row")?;
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        for n in nodes {
+            let r = self.row(&n)?;
+            if !Self::visible(&r, at) {
+                continue;
+            }
+            let source_iri = format!(
                 "{NS}source:{}:{}",
                 pct(r.source.record.as_str()),
                 pct(&r.source.location)
-            ))?;
+            );
             let object: OxTerm = match &r.object {
                 RawTerm::Iri(i) => named(i.as_str())?.into(),
                 RawTerm::Plain(v) => OxLiteral::new_simple_literal(v.clone()).into(),
@@ -1219,24 +1231,73 @@ impl OxigraphBackend {
                 RawTerm::Typed { value, datatype } => {
                     OxLiteral::new_typed_literal(value.clone(), named(datatype.as_str())?).into()
                 }
-                RawTerm::NoRecord => named(&format!("{NS}no-record"))?.into(),
+                // 「記録なし」は、専用の印の IRI で出す（空リテラル・省略と区別できる。#22 提案 3）
+                RawTerm::NoRecord => ont("NoRecord")?.into(),
             };
-            out.insert(&Quad::new(
-                named(r.subject.as_str())?,
-                named(r.predicate.as_str())?,
-                object,
-                GraphName::NamedNode(graph),
-            ))
-            .map_err(st)?;
+            let subject = named(r.subject.as_str())?;
+            let predicate = named(r.predicate.as_str())?;
+            let dg = GraphName::DefaultGraph;
+            let add = |s: &NamedNode, p: NamedNode, o: OxTerm| {
+                out.insert(&Quad::new(s.clone(), p, o, dg.clone()))
+                    .map_err(st)
+            };
+            let row = named(&format!("{NS}e:row:{}", tail_num(n.as_str())))?;
+            let src = named(&source_iri)?;
+            add(
+                &row,
+                rdf::TYPE.into_owned(),
+                rdf::STATEMENT.into_owned().into(),
+            )?;
+            add(&row, rdf::SUBJECT.into_owned(), subject.clone().into())?;
+            add(&row, rdf::PREDICATE.into_owned(), predicate.clone().into())?;
+            add(&row, rdf::OBJECT.into_owned(), object.clone())?;
+            add(&row, ont("source")?, src.clone().into())?;
+            add(
+                &src,
+                ont("record")?,
+                OxLiteral::new_simple_literal(r.source.record.as_str()).into(),
+            )?;
+            add(
+                &src,
+                ont("location")?,
+                OxLiteral::new_simple_literal(r.source.location.clone()).into(),
+            )?;
+            add(&row, ont("introduced")?, int(r.introduced.0).into())?;
+            if let Some(v) = r.retracted {
+                add(&row, ont("retracted")?, int(v.0).into())?;
+            }
+            add(&row, ont("change")?, int(r.change.0).into())?;
+            if matches!(r.object, RawTerm::NoRecord) {
+                add(
+                    &ont("NoRecord")?,
+                    rdf::TYPE.into_owned(),
+                    ont("NoRecordMarker")?.into(),
+                )?;
+            }
+            if has_graphs {
+                out.insert(&Quad::new(
+                    subject,
+                    predicate,
+                    object,
+                    GraphName::NamedNode(src),
+                ))
+                .map_err(st)?;
+            }
         }
         let format = match fmt {
             ExportFormat::NQuads => RdfFormat::NQuads,
             ExportFormat::TriG => RdfFormat::TriG,
+            ExportFormat::Turtle => RdfFormat::Turtle,
             ExportFormat::JsonLd => RdfFormat::JsonLd {
                 profile: JsonLdProfileSet::empty(),
             },
         };
-        out.dump_to_writer(format, Vec::new()).map_err(st)
+        if has_graphs {
+            out.dump_to_writer(format, Vec::new()).map_err(st)
+        } else {
+            out.dump_graph_to_writer(GraphNameRef::DefaultGraph, format, Vec::new())
+                .map_err(st)
+        }
     }
 }
 

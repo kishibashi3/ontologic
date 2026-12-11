@@ -165,6 +165,7 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     apply_rejects_unregistered_source(&make).await;
     concurrent_confirms_keep_one_active_row(&make).await;
     export_keeps_sources(&new().await).await;
+    export_statements_read_back(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -1112,5 +1113,96 @@ async fn export_keeps_sources<B: Backend>(c: &Ctx<B>) {
         assert!(past.contains("田中"), "{past}");
         // 取り下げたあとの最新には、その事実が出ない
         assert!(!String::from_utf8_lossy(&now).contains("田中"));
+    }
+}
+
+/// 書き出しを標準の読み手（Oxigraph の `RdfParser`）で読み戻し、事実ごとの出典・「記録なし」の印・
+/// 断定の有無を取り出す（#22 提案 1・3）。Turtle・JSON-LD（単一グラフ）には断定の三つ組を入れない。
+async fn export_statements_read_back<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{JsonLdProfileSet, RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let a = c.ind("A", "tanaka");
+    let name = c.fact(&a, "name", "田中", "p.1").await;
+    let nr = Fact::new(
+        a.iri(),
+        iri("urn:test:assignee"),
+        Term::NoRecord,
+        c.src("r1", "p.2").await,
+    );
+    c.propose_confirm(vec![
+        Candidate::AddFact(name.clone()),
+        Candidate::AddFact(nr),
+    ])
+    .await;
+    for (fmt, rf, graphs) in [
+        (ExportFormat::Turtle, RdfFormat::Turtle, false),
+        (
+            ExportFormat::JsonLd,
+            RdfFormat::JsonLd {
+                profile: JsonLdProfileSet::empty(),
+            },
+            false,
+        ),
+        (ExportFormat::TriG, RdfFormat::TriG, true),
+    ] {
+        let bytes = amust(c.store.export(fmt, None)).await;
+        let g = must(OxStore::new());
+        must(g.load_from_slice(RdfParser::from_format(rf), bytes.as_slice()));
+        let n = |s: &str| NamedNodeRef::new_unchecked(s).into_owned();
+        let stmt = n(&format!("{RDF}Statement"));
+        let rdf_type = n(&format!("{RDF}type"));
+        let objs = |s: &oxigraph::model::NamedNode, p: &str| -> Vec<T> {
+            g.quads_for_pattern(Some(s.into()), Some(n(p).as_ref()), None, None)
+                .map(|q| must(q).object)
+                .collect()
+        };
+        let rows: Vec<_> = g
+            .quads_for_pattern(
+                None,
+                Some(rdf_type.as_ref()),
+                Some(stmt.as_ref().into()),
+                None,
+            )
+            .map(|q| match must(q).subject {
+                oxigraph::model::NamedOrBlankNode::NamedNode(x) => x,
+                other => panic!("行が名前つきでない: {other}"),
+            })
+            .collect();
+        assert_eq!(rows.len(), 2, "{fmt:?}");
+        let mut seen_no_record = false;
+        for r in &rows {
+            // 事実ごとに、出典の記録と位置を持つ
+            let src = objs(r, &format!("{EX}source"));
+            assert_eq!(src.len(), 1, "{fmt:?}");
+            let T::NamedNode(src) = &src[0] else {
+                panic!("出典が IRI でない")
+            };
+            let rec = objs(src, &format!("{EX}record"));
+            assert_eq!(rec.len(), 1);
+            assert!(rec[0].to_string().contains("r1"), "{fmt:?}");
+            assert_eq!(objs(src, &format!("{EX}location")).len(), 1);
+            assert_eq!(objs(r, &format!("{EX}introduced")).len(), 1);
+            let o = objs(r, &format!("{RDF}object"));
+            assert_eq!(o.len(), 1);
+            if o[0].to_string() == format!("<{EX}NoRecord>") {
+                seen_no_record = true;
+                // 「記録なし」は専用の印で、空リテラルではない
+                assert_eq!(
+                    objs(&n(&format!("{EX}NoRecord")), &format!("{RDF}type")),
+                    vec![T::NamedNode(n(&format!("{EX}NoRecordMarker")))]
+                );
+            }
+        }
+        assert!(seen_no_record, "{fmt:?}");
+        // 断定の三つ組（主語 test:name 田中）が、グラフの無い形式には出ない
+        let asserted = g
+            .quads_for_pattern(None, Some(n("urn:test:name").as_ref()), None, None)
+            .count();
+        assert_eq!(asserted, usize::from(graphs), "{fmt:?}");
     }
 }
