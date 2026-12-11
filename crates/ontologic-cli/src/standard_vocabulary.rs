@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use ontologic_core::{
-    Store,
+    Error as StoreError, Store,
     backend::{Backend, NewRecord, Proposal, ProposalState},
     model::{
         Actor, Approver, Candidate, Fact, FactKey, Iri, Literal, Location, ProposalId, RecordId,
@@ -68,7 +68,8 @@ async fn initialize_workspace(
     // Read and resolve pending proposals under the store lock.
     let mut pending = store
         .proposals(ProposalState::Open)
-        .await?
+        .await
+        .map_err(|error| format!("未確定の提案を読み出せませんでした。({error})"))?
         .into_iter()
         .filter(|proposal| proposal.proposed_by.as_str() == PROPOSER)
         .collect::<Vec<_>>();
@@ -91,6 +92,18 @@ async fn initialize_workspace(
                 Ok(()) => {
                     selected = Some(index);
                     break;
+                }
+                Err(error)
+                    if matches!(
+                        error.downcast_ref::<StoreError>(),
+                        Some(StoreError::Backend(_))
+                    ) =>
+                {
+                    return Err(format!(
+                        "標準語彙の提案 {} の出典を読み出せませんでした。提案を保持しました。({error})",
+                        proposal.id.0
+                    )
+                    .into());
                 }
                 Err(error) => {
                     if first_mismatch.is_none() {
@@ -694,6 +707,75 @@ mod tests {
                     store.proposals(ProposalState::Withdrawn).await?[0].id,
                     incomplete
                 );
+                Ok(())
+            })
+    }
+
+    #[test]
+    fn recovery_keeps_proposal_open_when_record_cannot_be_read() -> Result<(), Box<dyn Error>> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let workspace = Workspace::new()?;
+                let store_path = workspace.0.join("vocabulary");
+                std::fs::create_dir(&store_path)?;
+                let store = Store::open(&store_path)?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: STANDARD_VOCABULARY.to_vec(),
+                        origin: ORIGIN.into(),
+                        content_hash: format!("{:x}", Sha256::digest(STANDARD_VOCABULARY)),
+                    })
+                    .await?;
+                let quads = parse_vocabulary(STANDARD_VOCABULARY)?;
+                let candidates = vocabulary_facts(&store, &record, &quads)
+                    .await?
+                    .into_iter()
+                    .map(Candidate::AddFact)
+                    .collect();
+                let proposal = store.propose(&Actor::agent(PROPOSER)?, candidates).await?;
+                drop(store);
+
+                // 本文の読み出しだけを失敗させ、提案は保存したままにする。
+                let body = {
+                    let store = oxigraph::store::Store::open(&store_path)?;
+                    let predicate = oxigraph::model::NamedNodeRef::new("urn:ontologic:p:body")?;
+                    let body = store
+                        .quads_for_pattern(None, Some(predicate), None, None)
+                        .next()
+                        .transpose()?
+                        .ok_or("記録の本文がありません")?;
+                    store.remove(&body)?;
+                    body
+                };
+                let error = initialize_workspace(&workspace.0, |_| {
+                    panic!("読み出しに失敗した提案の操作を求めました")
+                })
+                .await
+                .unwrap_err();
+                assert!(error.to_string().contains("出典を読み出せませんでした"));
+                assert!(!error.to_string().contains("一致しません"));
+
+                let store = Store::open(&store_path)?;
+                let open = store.proposals(ProposalState::Open).await?;
+                assert_eq!(open.len(), 1);
+                assert_eq!(open[0].id, proposal);
+                assert!(store.proposals(ProposalState::Withdrawn).await?.is_empty());
+                assert!(store.changes(None).await?.is_empty());
+                drop(store);
+
+                oxigraph::store::Store::open(&store_path)?.insert(&body)?;
+                initialize_workspace(&workspace.0, |prompt| {
+                    assert!(matches!(
+                        prompt,
+                        Prompt::Recover { proposal: id, proposed_version: Some(_), .. }
+                            if id == proposal
+                    ));
+                    test_approval()
+                })
+                .await?;
+                let store = Store::open(&store_path)?;
+                assert_eq!(store.changes(None).await?[0].proposal, proposal);
                 Ok(())
             })
     }
