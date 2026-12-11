@@ -72,6 +72,7 @@
 | [0028](0028-live-work-items.md) | 課題・宿題の断面 | 採用 |
 | [0029](0029-live-decisions.md) | 決定事項の断面 | 採用 |
 | [0030](0030-live-stakeholders.md) | 関係者の表示名と出典 | レビュー中 |
+| [0031](0031-published-dashboard.md) | 発行した案件ダッシュボードの記録と版 | 採用 |
 
 ---
 
