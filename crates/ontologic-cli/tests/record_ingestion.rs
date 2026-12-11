@@ -273,3 +273,114 @@ fn legacy_versions_are_listed_and_searchable_as_unknown() -> Result<(), ReaderEr
     );
     Ok(())
 }
+
+#[test]
+fn rebuild_lists_legacy_records_without_a_current_path_as_unknown() -> Result<(), ReaderError> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "ontologic-legacy-rebuild-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&path)?;
+    let workspace = Workspace(path);
+    let input = workspace.0.join("input");
+    fs::create_dir(&input)?;
+    let document = input.join("legacy.txt");
+    fs::write(&document, "first needle")?;
+    let first = workspace.run(&["ingest", "state", "input"], true)?;
+    fs::write(&document, "second needle")?;
+    let second = workspace.run(&["ingest", "state", "input"], true)?;
+
+    // 旧ストアの形式を再現するため、原文と出所を残して現行版の対応を除く。
+    {
+        let store = oxigraph::store::Store::open(workspace.0.join("state/vocabulary"))?;
+        let predicate = oxigraph::model::NamedNodeRef::new("urn:ontologic:p:current-record")?;
+        let pointers = store
+            .quads_for_pattern(None, Some(predicate), None, None)
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(pointers.len(), 1);
+        store.remove(&pointers[0])?;
+    }
+    fs::remove_dir_all(input)?;
+    fs::remove_file(workspace.0.join("state/records.sqlite3"))?;
+
+    assert_eq!(workspace.run(&["rebuild", "state"], true)?["records"], 2);
+    for result in [
+        workspace.run(&["list", "state"], true)?,
+        workspace.run(&["search", "state", "needle"], true)?,
+    ] {
+        let records = result.as_array().ok_or("結果が配列ではありません")?;
+        assert_eq!(records.len(), 2);
+        for imported in [&first, &second] {
+            assert!(records.iter().any(|record| {
+                record["id"] == imported["records"][0]["id"] && record["version"] == "不明"
+            }));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rebuild_recovers_original_after_index_write_fails() -> Result<(), ReaderError> {
+    use sha2::{Digest, Sha256};
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "ontologic-index-failure-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&path)?;
+    let workspace = Workspace(path);
+    let input = workspace.0.join("input");
+    fs::create_dir(&input)?;
+    let document = input.join("record.txt");
+    fs::write(&document, "previous needle")?;
+    let first = workspace.run(&["ingest", "state", "input"], true)?;
+    let sqlite = rusqlite::Connection::open(workspace.0.join("state/records.sqlite3"))?;
+    // 原文の登録と索引本文の挿入の後、現行版の更新で失敗させる。
+    sqlite.execute_batch(
+        "CREATE TRIGGER fail_current_record BEFORE INSERT ON current_records
+         BEGIN SELECT RAISE(ABORT, 'test index write failure'); END;",
+    )?;
+
+    let original = b"updated needle";
+    fs::write(&document, original)?;
+    let failed = workspace.run(&["ingest", "state", "input"], false)?;
+    assert_eq!(failed["records"], serde_json::json!([]));
+    assert_eq!(failed["failures"].as_array().map(Vec::len), Some(1));
+    assert!(
+        failed["failures"][0]
+            .to_string()
+            .contains("test index write failure")
+    );
+    let stale = workspace.run(&["search", "state", "needle", "--include-history"], true)?;
+    assert_eq!(stale.as_array().map(Vec::len), Some(1));
+    assert_eq!(stale[0]["id"], first["records"][0]["id"]);
+    assert_eq!(stale[0]["version"], "現行");
+
+    let id = RecordId::new(format!("{:x}", Sha256::digest(original)))?;
+    {
+        let store = Store::open(workspace.0.join("state/vocabulary"))?;
+        let record = tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(store.record(&id))?;
+        assert_eq!(record.body, original);
+    }
+    sqlite.execute_batch("DROP TRIGGER fail_current_record;")?;
+    drop(sqlite);
+    fs::remove_dir_all(input)?;
+
+    assert_eq!(workspace.run(&["rebuild", "state"], true)?["records"], 2);
+    let current = workspace.run(&["search", "state", "updated needle"], true)?;
+    assert_eq!(current.as_array().map(Vec::len), Some(1));
+    assert_eq!(current[0]["id"], id.as_str());
+    assert_eq!(current[0]["version"], "現行");
+    let previous = workspace.run(
+        &["search", "state", "previous needle", "--include-history"],
+        true,
+    )?;
+    assert_eq!(previous.as_array().map(Vec::len), Some(1));
+    assert_eq!(previous[0]["id"], first["records"][0]["id"]);
+    assert_eq!(previous[0]["version"], "旧版");
+    Ok(())
+}
