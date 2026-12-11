@@ -28,7 +28,9 @@ CLI の Rust コードが、表示の要求ごとに起動ディレクトリの 
 
 [#131 の CI](https://github.com/kishibashi3/ontologic/actions/runs/48743826416) に記録された 36.350 ms は、test プロファイルで `Store::in_memory()` に登録した合成データを使う。合成個体の登録後、断面の生成と JSON への変換を計測した。永続ストアを開く時間とブラウザーの描画時間は計測範囲外である。元の条件は #131 の head `2152220ce0708e49c088bee8021b5cb27ea0d815` で `cargo test -p ontologic-cli measure_dashboard -- --nocapture` を実行すると再現できる。
 
-Chromium で再計測する場合は、案件のディレクトリで `ontologic --no-open` を起動し、表示された URL を Chromium で開く。DevTools の Performance で、ページの再読み込みから型別件数の描画までと、型を展開してから出典一覧の描画までを別々に記録する。同じ案件で繰り返し、各区間の中央値を取る。[#131 の PR 本文](https://github.com/kishibashi3/ontologic/pull/131) にある Chromium の値には、元のトレースと計測の開始・終了条件の記録がない。
+[#131](https://github.com/kishibashi3/ontologic/pull/131) の合成データの描画計測では、その CI の Linux 実行ファイルを `ontologic --no-open` で起動した。Playwright で `/api/dashboard` を差し替え、合成個体 1,000 件と出典リンク 1,001 件を含む JSON を返した。ヘッドレス Chromium 159 の表示領域は 1280 × 720 ピクセル。初期表示は `fetch` が応答を受け取った時点から、展開は型の見出しをクリックした時点から計測した。いずれも対象の DOM が更新された後、二度目の `requestAnimationFrame` で計測を終えた。初回を除く 10 回の中央値は初期表示が 38.3 ms、展開が 103.6 ms だった。各回で個体とリンクの件数を照合した。実ストアの読み出しと通信は、合成データの描画計測の範囲外である。
+
+同梱語彙で計測する場合は、語彙を登録した案件で同じ計測区間を使い、API の通常の応答を受け取る。#131 の PR 本文には同梱語彙での 7 回の中央値が記載されている。個別の記録は手元で確認できた合成データの計測資料に含まれていない。
 
 読み手は案件ダッシュボードを実装、レビュー、保守するエンジニア。
 
