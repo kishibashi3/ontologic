@@ -411,6 +411,17 @@ impl OxigraphBackend {
         Ok(())
     }
 
+    /// 採番したばかりのノード（行・接続）への書き込み。既存の値は無いので、ストアを引いて消す手順を飛ばす（#108）。
+    /// 前提: 同じ書き込みの中で、このノードの同じ述語に後から `set` / `unset` を呼ばない（`set_keys` に載らないので、古い値が残る）。
+    fn set_fresh(b: &mut Batch, n: &NamedNode, name: &str, value: impl Into<String>) {
+        b.adds.push(Quad::new(
+            n.clone(),
+            pred(name),
+            OxLiteral::new_simple_literal(value.into()),
+            GraphName::DefaultGraph,
+        ));
+    }
+
     fn unset(&self, b: &mut Batch, n: &NamedNode, name: &str) -> BResult<()> {
         // 同じ書き込みの中で先に足した値は、足した列から外す
         let p = pred(name);
@@ -751,33 +762,33 @@ impl OxigraphBackend {
             row_seq += 1;
             let row = node("row", &row_seq.to_string());
             Self::declare(&mut b, &row, "Row");
-            self.set(&mut b, &row, "s", f.subject().as_str())?;
-            self.set(&mut b, &row, "p", f.predicate().as_str())?;
+            Self::set_fresh(&mut b, &row, "s", f.subject().as_str());
+            Self::set_fresh(&mut b, &row, "p", f.predicate().as_str());
             match f.object() {
                 Term::Iri(i) => {
-                    self.set(&mut b, &row, "ot", "i")?;
-                    self.set(&mut b, &row, "ov", i.as_str())?;
+                    Self::set_fresh(&mut b, &row, "ot", "i");
+                    Self::set_fresh(&mut b, &row, "ov", i.as_str());
                 }
                 Term::Literal(Literal::Plain(v)) => {
-                    self.set(&mut b, &row, "ot", "p")?;
-                    self.set(&mut b, &row, "ov", v.clone())?;
+                    Self::set_fresh(&mut b, &row, "ot", "p");
+                    Self::set_fresh(&mut b, &row, "ov", v.clone());
                 }
                 Term::Literal(Literal::Lang { value, lang }) => {
-                    self.set(&mut b, &row, "ot", "l")?;
-                    self.set(&mut b, &row, "ov", value.clone())?;
-                    self.set(&mut b, &row, "olang", lang.clone())?;
+                    Self::set_fresh(&mut b, &row, "ot", "l");
+                    Self::set_fresh(&mut b, &row, "ov", value.clone());
+                    Self::set_fresh(&mut b, &row, "olang", lang.clone());
                 }
                 Term::Literal(Literal::Typed { value, datatype }) => {
-                    self.set(&mut b, &row, "ot", "t")?;
-                    self.set(&mut b, &row, "ov", value.clone())?;
-                    self.set(&mut b, &row, "odt", datatype.as_str())?;
+                    Self::set_fresh(&mut b, &row, "ot", "t");
+                    Self::set_fresh(&mut b, &row, "ov", value.clone());
+                    Self::set_fresh(&mut b, &row, "odt", datatype.as_str());
                 }
-                Term::NoRecord => self.set(&mut b, &row, "ot", "n")?,
+                Term::NoRecord => Self::set_fresh(&mut b, &row, "ot", "n"),
             }
-            self.set(&mut b, &row, "rec", f.source().record().as_str())?;
-            self.set(&mut b, &row, "loc", f.source().location().as_str())?;
-            self.set(&mut b, &row, "introduced", new_version.to_string())?;
-            self.set(&mut b, &row, "change", change_no.to_string())?;
+            Self::set_fresh(&mut b, &row, "rec", f.source().record().as_str());
+            Self::set_fresh(&mut b, &row, "loc", f.source().location().as_str());
+            Self::set_fresh(&mut b, &row, "introduced", new_version.to_string());
+            Self::set_fresh(&mut b, &row, "change", change_no.to_string());
             self.set(&mut b, &kn, "active", row.as_str().to_string())?;
             overlay.insert(kn.as_str().to_string(), Some(row.as_str().to_string()));
         }
@@ -788,12 +799,12 @@ impl OxigraphBackend {
             link_seq += 1;
             let ln = node("link", &link_seq.to_string());
             Self::declare(&mut b, &ln, "Link");
-            self.set(&mut b, &ln, "a", ind_str(&c.a))?;
-            self.set(&mut b, &ln, "b", ind_str(&c.b))?;
-            self.set(&mut b, &ln, "basis", wire::encode_basis(&c.basis)?)?;
-            self.set(&mut b, &ln, "proposed_by", cs.proposed_by.as_str())?;
-            self.set(&mut b, &ln, "decided_by", cs.decided_by.as_str())?;
-            self.set(&mut b, &ln, "introduced", new_version.to_string())?;
+            Self::set_fresh(&mut b, &ln, "a", ind_str(&c.a));
+            Self::set_fresh(&mut b, &ln, "b", ind_str(&c.b));
+            Self::set_fresh(&mut b, &ln, "basis", wire::encode_basis(&c.basis)?);
+            Self::set_fresh(&mut b, &ln, "proposed_by", cs.proposed_by.as_str());
+            Self::set_fresh(&mut b, &ln, "decided_by", cs.decided_by.as_str());
+            Self::set_fresh(&mut b, &ln, "introduced", new_version.to_string());
             new_links.push(LinkId(link_seq));
         }
         let mut revoked_now: Vec<LinkId> = Vec::new();
