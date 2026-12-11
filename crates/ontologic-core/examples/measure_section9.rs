@@ -1,6 +1,11 @@
 //! `docs/library-api.md` §9.1〜9.3 の実測（#8）。`cargo run --release -p ontologic-core --example measure_section9`。
 //! 使い方: `measure_section9 [persist_dir]`。環境変数 SKIP_9_2 を付けると §9.2 を飛ばす。出力は Markdown の表。
 
+#![allow(
+    clippy::expect_used,
+    reason = "実測用の example。失敗はそのまま測定の失敗"
+)]
+
 use std::time::Instant;
 
 use ontologic_core::backend::NewRecord;
