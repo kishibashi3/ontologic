@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod conformance;
 mod error;
+#[cfg(feature = "persistent")]
 mod issue_workflow;
 pub mod model;
 mod oxigraph_backend;
@@ -13,6 +14,7 @@ mod view;
 mod wire;
 
 pub use error::Error;
+#[cfg(feature = "persistent")]
 pub use issue_workflow::run_issue_workflow;
 pub use oxigraph_backend::OxigraphBackend;
 pub use store::{ConflictPolicy, PolicyOutcome, Store};

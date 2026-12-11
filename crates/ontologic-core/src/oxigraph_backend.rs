@@ -252,10 +252,11 @@ impl OxigraphBackend {
         })
     }
 
-    /// 永続のストア（RocksDB）を開く。
+    /// 永続のストア（RocksDB）を開く。feature `persistent` が要る。
     ///
     /// # Errors
     /// 開けないとき。
+    #[cfg(feature = "persistent")]
     pub fn open(path: impl AsRef<Path>) -> Result<Self, BackendError> {
         Ok(OxigraphBackend {
             store: OxStore::open(path).map_err(st)?,
