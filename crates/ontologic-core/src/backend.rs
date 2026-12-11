@@ -317,6 +317,15 @@ pub struct ChangeSet {
     pub guards: Vec<ConflictGuard>,
 }
 
+/// 索引の再構築に使う、記録と出所の対応。
+#[derive(Debug)]
+pub struct RecordOrigin {
+    pub id: RecordId,
+    pub origin: String,
+    /// この出所の現行版か。取り込み順を記録していない場合は `None`。
+    pub is_current: Option<bool>,
+}
+
 /// バックエンドの必須の範囲（`docs/library-api.md` §7.2）。契約 1〜9 は適合試験で確かめる。
 ///
 /// ネイティブの `async fn` in trait は `dyn` にできないため、`Store<B: Backend>` で使う（決定の記録 0013）。
@@ -345,6 +354,24 @@ pub trait Backend: Send + Sync {
         std::future::ready(Err(BackendError::Storage(
             "このバックエンドは記録の出所の列挙に対応していません".into(),
         )))
+    }
+
+    /// 出所と版の状態を同じ時点のデータから取得する。
+    fn record_versions(
+        &self,
+    ) -> impl Future<Output = Result<Vec<RecordOrigin>, BackendError>> + Send {
+        async {
+            Ok(self
+                .record_origins()
+                .await?
+                .into_iter()
+                .map(|(id, origin)| RecordOrigin {
+                    id,
+                    origin,
+                    is_current: None,
+                })
+                .collect())
+        }
     }
 
     fn put_proposal(

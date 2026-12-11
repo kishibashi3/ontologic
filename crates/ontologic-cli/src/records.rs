@@ -5,7 +5,7 @@ use ontologic_core::{
     Store,
     model::{Location, RecordId},
     record_readers::{ReaderError, RecordReaders},
-    records::{IndexedRecord, RecordIndex},
+    records::{IndexedRecord, RecordIndex, RecordVersion},
 };
 use serde_json::{Value, json};
 
@@ -16,6 +16,12 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
     };
     let index_path = state.join("records.sqlite3");
     let store_path = state.join("vocabulary");
+    let (extra, include_history) = match (command, extra) {
+        ("list", [flag]) | ("search", [_, flag]) if flag == "--include-history" => {
+            (&extra[..extra.len() - 1], true)
+        }
+        _ => (extra, false),
+    };
     match (command, extra) {
         ("ingest", [directory]) => {
             fs::create_dir_all(state)?;
@@ -42,22 +48,33 @@ pub(crate) async fn run(args: &[String]) -> Result<(Value, bool), ReaderError> {
             let store = Store::open(store_path)?;
             let mut index = RecordIndex::open(index_path)?;
             index.rebuild(&store, &RecordReaders::default()).await?;
-            Ok((json!({"records": index.list()?.len()}), true))
+            Ok((json!({"records": index.list_versions(true)?.len()}), true))
         }
         ("list", []) => {
             let index = existing_index(&index_path)?;
-            let records: Vec<_> = index.list()?.iter().map(record_json).collect();
+            let records: Vec<_> = index
+                .list_versions(include_history)?
+                .iter()
+                .map(|record| {
+                    json!({
+                        "id": record.id.as_str(),
+                        "origin": record.origin,
+                        "version": version_label(record.version),
+                    })
+                })
+                .collect();
             Ok((json!(records), true))
         }
         ("search", [query]) => {
             let index = existing_index(&index_path)?;
             let hits: Vec<_> = index
-                .search(query)?
+                .search_versions(query, include_history)?
                 .into_iter()
                 .map(|hit| {
                     json!({
                         "id": hit.record.id.as_str(),
                         "origin": hit.record.origin,
+                        "version": version_label(hit.record.version),
                         "location": hit.part.location.as_str(),
                         "text": hit.part.text,
                     })
@@ -97,10 +114,18 @@ fn record_json(record: &IndexedRecord) -> Value {
     json!({"id": record.id.as_str(), "origin": record.origin})
 }
 
+fn version_label(version: RecordVersion) -> &'static str {
+    match version {
+        RecordVersion::Current => "現行",
+        RecordVersion::Previous => "旧版",
+        RecordVersion::Unknown => "不明",
+    }
+}
+
 fn usage() -> &'static str {
     "ontologic record ingest <state-dir> <directory>\n\
      ontologic record rebuild <state-dir>\n\
-     ontologic record list <state-dir>\n\
-     ontologic record search <state-dir> <text>\n\
+     ontologic record list <state-dir> [--include-history]\n\
+     ontologic record search <state-dir> <text> [--include-history]\n\
      ontologic record source <state-dir> <id> <location>"
 }

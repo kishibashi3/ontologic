@@ -61,11 +61,17 @@ UTF-8 テキスト、Markdown、PDF の埋め込みテキスト、表計算（XL
 ontologic record ingest /path/to/state /path/to/documents
 ontologic record list /path/to/state
 ontologic record search /path/to/state '会議資料'
+ontologic record search /path/to/state '会議資料' --include-history
 ontologic record source /path/to/state '<検索結果の id>' '<検索結果の location>'
 ```
 
 検索は行、PDF のページ、表計算のセルごとの部分一致です。取り込み結果の
 `failures` に読み込めなかったファイルがある場合も、読み込めた記録は検索できます。
+一覧と検索は、パスごとの現行版を既定で表示します。`list` と `search` の末尾に
+`--include-history` を付けると旧版も表示します。結果の `version` 欄には
+`現行` または `旧版` が入ります。取り込み順が保存されていない既存データで
+同じパスに複数の版がある場合は、取り込み直すまで `不明` と表示し、
+`--include-history` を付けたときに表示します。
 ファイルを更新して再度取り込むと、以前の原文と位置は出典から参照できます。
 
 元のディレクトリや `records.sqlite3` を失ったときは、同じ保存先の
