@@ -77,6 +77,8 @@
 | [0034](0034-llm-extraction-boundary.md) | 語彙抽出の LLM 接続、利用者のキー、出典検証 | 採用（PR #158 の merge 時点） |
 | [0035](0035-functional-predicate-declaration.md) | 「関数的」の述語の宣言の置き場所 | 採用（planner の判断。PR の merge で記録） |
 | [0036](0036-type-conformance-check.md) | 型の適合の検算の読み方 | 採用 |
+| [0037](0037-full-text-search-freshness.md) | 全文検索の鮮度を方法の核に入れ、遅れを黙って返さない。既定バックエンドの見直しの条件から外す | 採用 |
+| [0038](0038-decision-editor-input-as-record.md) | アジェンダ＋決定エディタの入力を記録として登録し、確定は通常のゲートを通す | 採用 |
 | [0040](0040-record-search-freshness.md) | 記録の全文検索の反映状況 | レビュー中 |
 
 ---
