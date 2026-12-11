@@ -167,6 +167,7 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     export_keeps_sources(&new().await).await;
     export_statements_read_back(&new().await).await;
     export_layers_links_history(&new().await).await;
+    export_type_change_facts_are_separate_nodes(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -1394,6 +1395,20 @@ async fn export_layers_links_history<B: Backend>(c: &Ctx<B>) {
         assert_eq!(of_type(&gp, "ConfirmedFact").len(), 2, "{fmt:?}");
         assert!(of_type(&gp, "ProposedFact").is_empty());
         assert!(of_type(&gp, "ProposedIdentityClaim").is_empty());
+        // 版 1 より後の取り下げ（版 2）は書かない
+        for r in of_type(&gp, "ConfirmedFact") {
+            assert!(int_of(&gp, &r, "retracted").is_empty(), "{fmt:?}");
+        }
+        // 版 3 の断面: 版 4 の取り消しは書かない
+        let g3 = load(&amust(c.store.export(fmt, Some(VersionNo(3)))).await, rf);
+        let links3 = of_type(&g3, "IdentityLink");
+        assert_eq!(links3.len(), 1, "{fmt:?}");
+        assert!(int_of(&g3, &links3[0], "revoked").is_empty(), "{fmt:?}");
+        // まだ無い版はエラー
+        assert!(
+            c.store.export(fmt, Some(VersionNo(6))).await.is_err(),
+            "{fmt:?}"
+        );
 
         // 履歴: 取り下げ済みの行と取り消した接続が読み戻せる。提案は含まず、どの行も断定しない
         let gh = load(&hist, rf);
@@ -1416,5 +1431,64 @@ async fn export_layers_links_history<B: Backend>(c: &Ctx<B>) {
         assert_eq!(asserted(&gh, "urn:test:age"), 0, "{fmt:?}");
         assert_eq!(int_of(&gh, &doc, "includesHistory"), vec!["true"]);
         assert_eq!(int_of(&gh, &doc, "asOfVersion"), vec!["5"], "{fmt:?}");
+    }
+}
+
+/// `ChangeType` の提案の `add` が複数あるとき、事実ごとに別のノードで書き出す（混ざると別々の事実が 1 つの主張になる）。
+async fn export_type_change_facts_are_separate_nodes<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let t = tid("Task");
+    let mk = |v: &str, s| {
+        Fact::new(
+            t.iri(),
+            iri("urn:test:property"),
+            Term::Literal(Literal::Plain(v.into())),
+            s,
+        )
+    };
+    let f1 = mk("assignee", c.src("r1", "p.1").await);
+    let f2 = mk("owner", c.src("r2", "p.2").await);
+    amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::ChangeType(TypeChange {
+            type_id: t,
+            add: vec![f1, f2],
+            retract: vec![],
+            basis: c.src("r1", "p.1").await,
+        })],
+    ))
+    .await;
+    let bytes = amust(c.store.export(ExportFormat::Turtle, None)).await;
+    let g = must(OxStore::new());
+    must(g.load_from_slice(RdfParser::from_format(RdfFormat::Turtle), bytes.as_slice()));
+    let n = |s: String| NamedNodeRef::new_unchecked(&s).into_owned();
+    let nodes: Vec<_> = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedFact")).as_ref().into()),
+            None,
+        )
+        .map(|q| must(q).subject)
+        .collect();
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        // 各ノードの目的語は 1 つだけ
+        let objs: Vec<T> = g
+            .quads_for_pattern(
+                Some(node.as_ref()),
+                Some(n(format!("{RDF}object")).as_ref()),
+                None,
+                None,
+            )
+            .map(|q| must(q).object)
+            .collect();
+        assert_eq!(objs.len(), 1, "{node}");
     }
 }

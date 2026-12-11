@@ -1294,7 +1294,16 @@ impl OxigraphBackend {
 
         // 書き出した時点の版（版を指定しなければ、いまの版）。いつの断面かを読み手が知る
         let doc = named(&format!("{NS}e:export"))?;
-        let as_of = at.unwrap_or(VersionNo(self.counter("version")?));
+        let current = VersionNo(self.counter("version")?);
+        if let Some(n) = at
+            && n > current
+        {
+            return Err(BackendError::NotFound(format!(
+                "版 {} はまだ無い（いまの版は {}）",
+                n.0, current.0
+            )));
+        }
+        let as_of = at.unwrap_or(current);
         add(&dg, &doc, rdf::TYPE.into_owned(), ont("Export")?.into())?;
         add(&dg, &doc, ont("asOfVersion")?, int(as_of.0).into())?;
         if history {
@@ -1348,7 +1357,7 @@ impl OxigraphBackend {
             add(g, &row, rdf::OBJECT.into_owned(), object.clone())?;
             add(g, &row, ont("source")?, src.clone().into())?;
             add(g, &row, ont("introduced")?, int(r.introduced.0).into())?;
-            if let Some(v) = r.retracted {
+            if let Some(v) = r.retracted.filter(|v| at.is_none_or(|n| *v <= n)) {
                 add(g, &row, ont("retracted")?, int(v.0).into())?;
             }
             add(g, &row, ont("change")?, int(r.change.0).into())?;
@@ -1385,7 +1394,7 @@ impl OxigraphBackend {
             add(g, &ln, ont("b")?, named(l.b.iri().as_str())?.into())?;
             basis_of(g, &ln, Some(&l.basis))?;
             add(g, &ln, ont("introduced")?, int(l.introduced.0).into())?;
-            if let Some(v) = l.revoked {
+            if let Some(v) = l.revoked.filter(|v| at.is_none_or(|n| *v <= n)) {
                 add(g, &ln, ont("revoked")?, int(v.0).into())?;
             }
         }
@@ -1420,34 +1429,34 @@ impl OxigraphBackend {
                 let pn = named(&format!("{NS}e:proposal:{}", p.id.0))?;
                 for (k, c) in p.candidates.iter().enumerate() {
                     let cn = named(&format!("{NS}e:proposal:{}/c:{k}", p.id.0))?;
-                    let stmt = |f: &Fact, cls: &str| -> BResult<()> {
+                    let stmt = |cn: &NamedNode, f: &Fact, cls: &str| -> BResult<()> {
                         let f_obj = term_of(&raw_of(f.object()))?;
                         add(
                             g,
-                            &cn,
+                            cn,
                             rdf::TYPE.into_owned(),
                             rdf::STATEMENT.into_owned().into(),
                         )?;
-                        add(g, &cn, rdf::TYPE.into_owned(), ont(cls)?.into())?;
+                        add(g, cn, rdf::TYPE.into_owned(), ont(cls)?.into())?;
                         add(
                             g,
-                            &cn,
+                            cn,
                             rdf::SUBJECT.into_owned(),
                             named(f.subject().as_str())?.into(),
                         )?;
                         add(
                             g,
-                            &cn,
+                            cn,
                             rdf::PREDICATE.into_owned(),
                             named(f.predicate().as_str())?.into(),
                         )?;
-                        add(g, &cn, rdf::OBJECT.into_owned(), f_obj)?;
+                        add(g, cn, rdf::OBJECT.into_owned(), f_obj)?;
                         let src = source_node(
                             g,
                             f.source().record().as_str(),
                             f.source().location().as_str(),
                         )?;
-                        add(g, &cn, ont("source")?, src.into())?;
+                        add(g, cn, ont("source")?, src.into())?;
                         if matches!(f.object(), Term::NoRecord) {
                             add(
                                 &dg,
@@ -1459,10 +1468,21 @@ impl OxigraphBackend {
                         Ok(())
                     };
                     match c {
-                        Candidate::AddFact(f) => stmt(f, "ProposedFact")?,
+                        Candidate::AddFact(f) => stmt(&cn, f, "ProposedFact")?,
                         Candidate::ChangeType(t) => {
-                            for f in &t.add {
-                                stmt(f, "ProposedFact")?;
+                            // 追加する事実ごとに別のノード（混ぜると別々の事実の主語・述語・目的語が 1 つの主張になる）
+                            for (j, f) in t.add.iter().enumerate() {
+                                let fnode =
+                                    named(&format!("{NS}e:proposal:{}/c:{k}/f:{j}", p.id.0))?;
+                                stmt(&fnode, f, "ProposedFact")?;
+                                add(g, &fnode, ont("proposal")?, pn.clone().into())?;
+                                add(
+                                    g,
+                                    &fnode,
+                                    ont("proposedBy")?,
+                                    text(p.proposed_by.as_str()).into(),
+                                )?;
+                                add(g, &fnode, ont("proposalState")?, text("Open").into())?;
                             }
                             for (j, key) in t.retract.iter().enumerate() {
                                 let rn = named(&format!("{NS}e:proposal:{}/c:{k}/r:{j}", p.id.0))?;
