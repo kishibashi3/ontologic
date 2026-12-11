@@ -930,6 +930,7 @@ dependencies = [
  "ontologic-core",
  "open",
  "oxigraph",
+ "rusqlite",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
