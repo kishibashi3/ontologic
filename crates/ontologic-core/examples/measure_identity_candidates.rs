@@ -1,6 +1,6 @@
 //! 名寄せの候補生成の規模の実測（#12 段 4、段 1 の分）。
 //! `cargo run --release -p ontologic-core --example measure_identity_candidates`。メモリ内のストアで測る。
-//! 環境変数 SIZES=1000,10000 で個体数を指定できる（既定 1,000・10,000・100,000）。出力は Markdown の表。
+//! 環境変数 SIZES=1000,10000 で個体数、CASES=A,C で場合を指定できる（既定は SIZES が 1,000・10,000・100,000、CASES は全部）。出力は Markdown の表。
 
 #![allow(
     clippy::expect_used,
@@ -94,7 +94,14 @@ fn main() {
             ),
             ("C 重ならない", Box::new(|i| format!("n{i}"))),
         ];
+        // CASES=A,C のように、場合の頭文字で絞れる（B は 100 万体だと 5,000 万組になりメモリを食うので外せる）
+        let only = std::env::var("CASES").ok();
         for (label, namer) in cases {
+            if let Some(o) = &only {
+                if !o.split(',').any(|c| label.starts_with(c.trim())) {
+                    continue;
+                }
+            }
             let t = Instant::now();
             let s = build(n, &namer);
             let build_ms = ms(t);
