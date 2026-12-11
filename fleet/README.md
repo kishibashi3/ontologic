@@ -8,7 +8,7 @@ fleet の外でこの repo を使う人は、このディレクトリを消し�
 |---|---|
 | 版 | v1（草案。所有者が main に入れる merge で承認した時点で v1 とする） |
 | 所有者 | kishibashi3 |
-| 準拠先 | `docs/norms/project.md` v2 |
+| 準拠先 | `docs/norms/project.md` v3 |
 
 ## 文書
 
