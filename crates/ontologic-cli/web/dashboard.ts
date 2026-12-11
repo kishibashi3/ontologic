@@ -221,4 +221,73 @@ async function refresh(): Promise<void> {
   }
 }
 
+interface RecordSearch {
+  stale: boolean;
+  indexed_origins: number;
+  store_origins: number;
+  hits: {
+    id: string;
+    origin: string;
+    version: string;
+    location: string;
+    text: string;
+  }[];
+}
+
+function renderRecordSearch(data: RecordSearch, status: HTMLElement, hits: HTMLElement): void {
+  const count = data.hits.length;
+  const warning = data.stale
+    ? `検索索引が最新の記録に追いついていません（索引 ${data.indexed_origins} 件、ストア ${data.store_origins} 件。記録と出所の組）。`
+    : "";
+  status.textContent = warning + `検索結果 ${count} 件`;
+  const rows = document.createDocumentFragment();
+  for (const hit of data.hits) {
+    const row = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = "/records/" + encodeURIComponent(hit.id);
+    link.textContent = hit.origin;
+    const text = document.createElement("p");
+    text.textContent = hit.text;
+    row.append(link, " ・ " + hit.location + " ・ " + hit.version, text);
+    rows.append(row);
+  }
+  hits.replaceChildren(rows);
+}
+
+function setupRecordSearch(): void {
+  const form = document.querySelector<HTMLFormElement>("#record-search");
+  const input = document.querySelector<HTMLInputElement>("#record-query");
+  const status = document.querySelector<HTMLElement>("#record-search-status");
+  const hits = document.querySelector<HTMLElement>("#record-search-hits");
+  if (!form || !input || !status || !hits) return;
+
+  let pending: AbortController | undefined;
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    status.textContent = "記録を検索しています。";
+    hits.replaceChildren();
+    try {
+      const response = await fetch("/api/record-search", {
+        method: "POST",
+        body: input.value,
+        signal: request.signal,
+      });
+      if (response.status === 503) {
+        const message = await response.text();
+        if (!request.signal.aborted) status.textContent = message;
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      const data: RecordSearch = await response.json();
+      if (!request.signal.aborted) renderRecordSearch(data, status, hits);
+    } catch {
+      if (!request.signal.aborted) status.textContent = "記録を検索できませんでした。";
+    }
+  });
+}
+
+setupRecordSearch();
 void refresh();

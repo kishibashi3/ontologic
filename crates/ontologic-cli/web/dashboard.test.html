@@ -71,6 +71,19 @@
       equal(row.querySelector("dd a").getAttribute("href"), "/records/" + source.record, "record link");
       equal(row.querySelector("dd a").parentElement.textContent, source.record + " ・ " + source.location, "source location");
     }
+    const status = document.createElement("p");
+    const hits = document.createElement("ul");
+    renderRecordSearch({ stale: true, indexed_origins: 0, store_origins: 1, hits: [] }, status, hits);
+    equal(status.textContent.includes("追いついていません"), true, "stale empty result");
+    renderRecordSearch({
+      stale: false,
+      indexed_origins: 1,
+      store_origins: 1,
+      hits: [{ id: "a/b", origin: "example.txt", version: "現行", location: "L1", text: "<example>" }],
+    }, status, hits);
+    equal(status.textContent, "検索結果 1 件", "fresh result");
+    equal(hits.querySelector("a").getAttribute("href"), "/records/a%2Fb", "search record link");
+    equal(hits.querySelector("p").textContent, "<example>", "plain text hit");
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = error.message;

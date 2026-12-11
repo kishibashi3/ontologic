@@ -1,5 +1,6 @@
 //! ディレクトリの取り込みと記録の全文検索。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +30,18 @@ pub struct IndexedRecord {
 pub struct RecordHit {
     pub record: IndexedRecord,
     pub part: RecordText,
+}
+
+/// 検索に使った索引と、検索時に読み取ったストアの比較。
+#[derive(Debug, PartialEq, Eq)]
+pub struct RecordSearchResult {
+    pub hits: Vec<RecordHit>,
+    /// 索引にある記録 ID と出所の組の数。旧版も含む。
+    pub indexed_origins: usize,
+    /// ストアにある、リーダーに対応する記録 ID と出所の組の数。旧版も含む。
+    pub store_origins: usize,
+    /// 組の集合または現行版の指定に差がある。
+    pub stale: bool,
 }
 
 #[derive(Debug, Default)]
@@ -312,6 +325,60 @@ impl RecordIndex {
         query: &str,
         include_history: bool,
     ) -> Result<Vec<RecordHit>, ReaderError> {
+        Self::query_hits(&self.connection, query, include_history)
+    }
+
+    /// ヒットとともに、検索に使った索引がストアの記録を反映しているかを返す。
+    /// 再構築と同じリーダーを指定する。リーダーが扱わない出所は照合の対象外とする。
+    /// ストアを読み取った後、索引の照合と検索を同じ SQLite 読み取りトランザクションで行う。
+    ///
+    /// # Errors
+    /// ストアまたは索引を読み取れない場合。
+    pub async fn search_with_freshness<B: Backend>(
+        &mut self,
+        store: &Store<B>,
+        readers: &RecordReaders,
+        query: &str,
+        include_history: bool,
+    ) -> Result<RecordSearchResult, ReaderError> {
+        let latest: BTreeMap<_, _> = store
+            .backend()
+            .record_versions()
+            .await?
+            .into_iter()
+            .filter(|entry| readers.reader_for(Path::new(&entry.origin)).is_some())
+            .map(|entry| {
+                (
+                    (entry.id.as_str().to_owned(), entry.origin),
+                    entry.is_current,
+                )
+            })
+            .collect();
+        let tx = self.connection.transaction()?;
+        let indexed: BTreeMap<(String, String), Option<bool>> = {
+            let mut statement = tx.prepare(
+                "SELECT r.id, r.origin, c.id = r.id
+                 FROM records r LEFT JOIN current_records c ON c.origin = r.origin",
+            )?;
+            statement
+                .query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let hits = Self::query_hits(&tx, query, include_history)?;
+        tx.commit()?;
+        Ok(RecordSearchResult {
+            hits,
+            indexed_origins: indexed.len(),
+            store_origins: latest.len(),
+            stale: indexed != latest,
+        })
+    }
+
+    fn query_hits(
+        connection: &Connection,
+        query: &str,
+        include_history: bool,
+    ) -> Result<Vec<RecordHit>, ReaderError> {
         if query.is_empty() {
             return Ok(Vec::new());
         }
@@ -331,7 +398,7 @@ impl RecordIndex {
              WHERE ({filter}) AND (?1 OR r.version IN ('current', 'unknown'))
              ORDER BY r.origin, r.id, p.key"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = connection.prepare(&sql)?;
         let phrase = format!("\"{}\"", query.replace('"', "\"\""));
         let mut bindings: Vec<&dyn rusqlite::ToSql> = vec![&include_history, &query];
         if indexed {
@@ -430,6 +497,28 @@ mod tests {
         let hits = index.search("searchable")?;
         assert!(hits.iter().map(|hit| &hit.record).eq(&records));
         assert_eq!(index.search_versions("searchable", true)?, hits);
+        Ok(())
+    }
+
+    #[test]
+    fn freshness_detects_current_version_change_at_equal_counts() -> Result<(), ReaderError> {
+        let store = Store::in_memory()?;
+        let readers = RecordReaders::default();
+        let mut index = RecordIndex::open(":memory:")?;
+        let first = register(&store, "example.txt", b"first version")?;
+        let second = register(&store, "example.txt", b"second version")?;
+        block_on(index.rebuild(&store, &readers))?;
+
+        register(&store, "example.txt", b"first version")?;
+        let stale = block_on(index.search_with_freshness(&store, &readers, "version", false))?;
+        assert!(stale.stale);
+        assert_eq!(stale.indexed_origins, stale.store_origins);
+        assert_eq!(stale.hits[0].record.id, second);
+
+        block_on(index.rebuild(&store, &readers))?;
+        let fresh = block_on(index.search_with_freshness(&store, &readers, "version", false))?;
+        assert!(!fresh.stale);
+        assert_eq!(fresh.hits[0].record.id, first);
         Ok(())
     }
 

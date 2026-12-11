@@ -16,11 +16,7 @@ impl Drop for Workspace {
 
 impl Workspace {
     fn run(&self, args: &[&str], complete: bool) -> Result<Value, ReaderError> {
-        let output = Command::new(env!("CARGO_BIN_EXE_ontologic"))
-            .current_dir(&self.0)
-            .arg("record")
-            .args(args)
-            .output()?;
+        let output = self.output(args)?;
         assert_eq!(
             output.status.success(),
             complete,
@@ -28,6 +24,14 @@ impl Workspace {
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    fn output(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
+        Command::new(env!("CARGO_BIN_EXE_ontologic"))
+            .current_dir(&self.0)
+            .arg("record")
+            .args(args)
+            .output()
     }
 }
 
@@ -75,7 +79,10 @@ fn records_are_searchable_after_reopening_originals_and_index() -> Result<(), Re
     }
     fs::remove_dir_all(input)?;
 
-    let results = workspace.run(&["search", "state", "needle"], true)?;
+    let output = workspace.output(&["search", "state", "needle"])?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let results: Value = serde_json::from_slice(&output.stdout)?;
     let hits = results.as_array().ok_or("検索結果が配列ではありません")?;
     let locations: Vec<_> = hits.iter().map(|hit| hit["location"].as_str()).collect();
     assert_eq!(
@@ -354,7 +361,10 @@ fn rebuild_recovers_original_after_index_write_fails() -> Result<(), ReaderError
             .to_string()
             .contains("test index write failure")
     );
-    let stale = workspace.run(&["search", "state", "needle", "--include-history"], true)?;
+    let output = workspace.output(&["search", "state", "needle", "--include-history"])?;
+    assert!(output.status.success());
+    assert!(std::str::from_utf8(&output.stderr)?.contains("索引 1 件、ストア 2 件"));
+    let stale: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(stale.as_array().map(Vec::len), Some(1));
     assert_eq!(stale[0]["id"], first["records"][0]["id"]);
     assert_eq!(stale[0]["version"], "現行");
@@ -372,7 +382,10 @@ fn rebuild_recovers_original_after_index_write_fails() -> Result<(), ReaderError
     fs::remove_dir_all(input)?;
 
     assert_eq!(workspace.run(&["rebuild", "state"], true)?["records"], 2);
-    let current = workspace.run(&["search", "state", "updated needle"], true)?;
+    let output = workspace.output(&["search", "state", "updated needle"])?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let current: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(current.as_array().map(Vec::len), Some(1));
     assert_eq!(current[0]["id"], id.as_str());
     assert_eq!(current[0]["version"], "現行");

@@ -20,7 +20,7 @@ use tantivy::schema::{
     TextOptions, Value,
 };
 use tantivy::tokenizer::{LowerCaser, NgramTokenizer, TextAnalyzer};
-use tantivy::{Index, IndexReader, ReloadPolicy, Term};
+use tantivy::{Index, IndexReader, ReloadPolicy, Searcher, Term};
 
 /// 索引の操作の失敗。
 #[derive(Debug)]
@@ -56,6 +56,18 @@ fn ix<E: std::fmt::Display>(e: E) -> Error {
 }
 
 type Result<T> = std::result::Result<T, Error>;
+
+/// 検索結果と、その検索に使った索引の反映状況。
+#[derive(Debug, PartialEq, Eq)]
+pub struct SearchResult {
+    pub hits: Vec<String>,
+    /// 索引にある記録 ID と出所の組の数。
+    pub indexed_origins: usize,
+    /// 検索時に読み取ったストアの記録 ID と出所の組の数。
+    pub store_origins: usize,
+    /// 記録 ID と出所の組の集合に差がある。
+    pub stale: bool,
+}
 
 /// 全文検索の索引。
 pub struct SearchIndex {
@@ -208,6 +220,40 @@ impl SearchIndex {
     /// # Errors
     /// Tantivy の失敗。
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        self.query_hits(&self.reader.searcher(), query, limit)
+    }
+
+    /// ヒットとともに、検索に使った索引がストアの記録と出所を反映しているかを返す。
+    ///
+    /// # Errors
+    /// ストアまたは Tantivy の失敗。
+    pub async fn search_with_freshness<B: Backend>(
+        &self,
+        store: &Store<B>,
+        query: &str,
+        limit: usize,
+    ) -> Result<SearchResult> {
+        let latest: BTreeSet<_> = store
+            .record_origins()
+            .await?
+            .into_iter()
+            .map(|(id, origin)| (id.as_str().to_owned(), origin))
+            .collect();
+        let searcher = self.reader.searcher();
+        let indexed: BTreeSet<_> = self
+            .dump_snapshot(&searcher)?
+            .into_iter()
+            .flat_map(|(id, origins)| origins.into_iter().map(move |origin| (id.clone(), origin)))
+            .collect();
+        Ok(SearchResult {
+            hits: self.query_hits(&searcher, query, limit)?,
+            indexed_origins: indexed.len(),
+            store_origins: latest.len(),
+            stale: indexed != latest,
+        })
+    }
+
+    fn query_hits(&self, searcher: &Searcher, query: &str, limit: usize) -> Result<Vec<String>> {
         let mut clauses: Vec<Box<dyn Query>> = Vec::new();
         for word in query.split_whitespace() {
             let chars: Vec<char> = word.to_lowercase().chars().collect();
@@ -227,7 +273,6 @@ impl SearchIndex {
             return Ok(Vec::new());
         }
         let q = BooleanQuery::intersection(clauses);
-        let searcher = self.reader.searcher();
         // 上位 limit 件の境目で同点の結果が、セグメントの並びで落ちないように、境目と同じスコアの結果を全部取ってから
         // (スコア, ID) の順に並べ、limit 件に切る。
         let total = searcher.search(&q, &Count).map_err(ix)?;
@@ -254,11 +299,17 @@ impl SearchIndex {
     /// # Errors
     /// Tantivy の失敗。
     pub fn dump(&self) -> Result<Vec<(String, Vec<String>)>> {
-        let searcher = self.reader.searcher();
+        self.dump_snapshot(&self.reader.searcher())
+    }
+
+    fn dump_snapshot(&self, searcher: &Searcher) -> Result<Vec<(String, Vec<String>)>> {
         let mut out = Vec::new();
         for seg in searcher.segment_readers() {
             let store = seg.get_store_reader(1).map_err(ix)?;
             for d in 0..seg.max_doc() {
+                if seg.is_deleted(d) {
+                    continue;
+                }
                 let doc: TantivyDocument = store.get(d).map_err(ix)?;
                 let id = doc
                     .get_first(self.id)
@@ -347,6 +398,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d)?;
         Ok(d)
+    }
+
+    #[test]
+    fn freshness_detects_unindexed_origins_until_rebuild() -> Result<()> {
+        let store = store_with_records()?;
+        let index = SearchIndex::in_ram()?;
+        block_on(index.rebuild(&store))?;
+        let before = block_on(index.search_with_freshness(&store, "apple", 10))?;
+        assert!(!before.stale);
+        block_on(store.register_record(NewRecord {
+            body: "吾輩は猫である apple banana".as_bytes().to_vec(),
+            origin: "new-alias.txt".into(),
+            content_hash: "h-吾輩は猫である apple banana".into(),
+        }))?;
+        let stale = block_on(index.search_with_freshness(&store, "apple", 10))?;
+        assert!(stale.stale);
+        assert_eq!(stale.hits, before.hits);
+        assert_eq!(stale.indexed_origins + 1, stale.store_origins);
+        block_on(index.rebuild(&store))?;
+        let fresh = block_on(index.search_with_freshness(&store, "apple", 10))?;
+        assert!(!fresh.stale);
+        assert_eq!(fresh.indexed_origins, fresh.store_origins);
+        Ok(())
     }
 
     #[test]
