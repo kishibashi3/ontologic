@@ -1,5 +1,5 @@
 //! 検算（#12 段 2・3）の規模の実測。
-//! `cargo run --release -p ontologic-core --example measure_verify`。メモリ内。SIZES=1000,10000 で個体数を指定（既定 1,000・10,000・100,000）。
+//! `cargo run --locked --release -p ontologic-core --example measure_verify`。メモリ内。SIZES=1000,10000 で個体数を指定（既定 1,000・10,000・100,000）。
 
 #![allow(
     clippy::expect_used,
