@@ -66,6 +66,10 @@ pub struct SearchIndex {
     body: Field,
 }
 
+/// 注意: 索引の設定（`WithFreqs`・tokenizer）は、索引を作るときに管理ファイルへ書かれる。#127 より前に作った
+/// ディスク上の索引は `Basic`（出現回数なし）のままで、`open_in_dir` で開くと、スコアは出現回数を見ない（同点が増える）。
+/// 反映するには、索引を消して `create_in_dir` から作り直す。
+///
 /// 本文の tokenizer の名前。1〜2 文字の n-gram（小文字化）。
 /// 既定の tokenizer は語の区切りで切るため、空白で区切らない日本語がほぼ検索できない（長い連なりは索引にも入らない）。
 /// n-gram にすると、1〜2 文字の連なりが索引に入り、部分一致の検索になる（索引は大きくなる）。
@@ -382,20 +386,53 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_stops_on_reader_failure_and_keeps_the_old_index() -> std::result::Result<(), Error> {
-        let s = store_with_records()?;
+    fn search_orders_ties_by_id_across_segments() -> std::result::Result<(), Error> {
+        // 2 回 commit してセグメントを 2 つに分ける（h-b を先に、h-a を後に）。同点（本文が同じ）の結果は、
+        // セグメントの並び（DocAddress）ではなく ID の順で選ばれる。
         let idx = SearchIndex::in_ram()?;
-        block_on(idx.rebuild(&s))?;
-        let before = idx.dump()?;
+        let mut writer = idx
+            .index
+            .writer_with_num_threads::<TantivyDocument>(1, 50_000_000)
+            .map_err(ix)?;
+        for id in ["h-b", "h-a"] {
+            let mut doc = TantivyDocument::default();
+            doc.add_text(idx.id, id);
+            doc.add_text(idx.body, "same text");
+            writer.add_document(doc).map_err(ix)?;
+            writer.commit().map_err(ix)?;
+        }
+        idx.reader.reload().map_err(ix)?;
+        assert!(idx.reader.searcher().segment_readers().len() >= 2);
+        assert_eq!(idx.search("same", 1)?, vec!["h-a"]);
+        assert_eq!(idx.search("same", 2)?, vec!["h-a", "h-b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_stops_on_reader_failure_and_keeps_the_old_index()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let s = store_with_records()?;
+        let dir = tmp("reader-failure")?;
+        let before = {
+            let idx = SearchIndex::create_in_dir(&dir)?;
+            block_on(idx.rebuild(&s))?;
+            idx.dump()?
+        };
         // 拡張子 .txt の reader は UTF-8 を要求する。UTF-8 でない .txt は読めない。
         block_on(s.register_record(NewRecord {
             body: vec![0xff, 0xfe],
             origin: "bad.txt".into(),
             content_hash: "h-bad".into(),
         }))?;
-        assert!(matches!(block_on(idx.rebuild(&s)), Err(Error::Read { .. })));
-        assert_eq!(idx.dump()?, before);
-        assert_eq!(idx.search("banana", 10)?.len(), 2);
+        {
+            let idx = SearchIndex::open_in_dir(&dir)?;
+            assert!(matches!(block_on(idx.rebuild(&s)), Err(Error::Read { .. })));
+        }
+        // 開き直した索引（ディスクの内容）が、作り直しの前のまま
+        let reopened = SearchIndex::open_in_dir(&dir)?;
+        assert_eq!(reopened.dump()?, before);
+        assert_eq!(reopened.search("banana", 10)?.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 
@@ -404,12 +441,13 @@ mod tests {
     {
         use ontologic_core::model::Location;
         use ontologic_core::record_readers::{ReaderError, RecordReader, RecordText};
-        struct Upper;
-        impl RecordReader for Upper {
+        struct Fixed;
+        impl RecordReader for Fixed {
             fn read(&self, body: &[u8]) -> std::result::Result<Vec<RecordText>, ReaderError> {
                 Ok(vec![RecordText {
                     location: Location::new("L1")?,
-                    text: String::from_utf8_lossy(body).to_uppercase(),
+                    // 原文と違う語を返す（reader が使われたかを区別できる）
+                    text: format!("qqq {}", body.len()),
                 }])
             }
         }
@@ -420,10 +458,17 @@ mod tests {
             content_hash: "h-custom".into(),
         }))?;
         let mut readers = RecordReaders::default();
-        readers.set("custom", Upper);
+        readers.set("custom", Fixed);
         let idx = SearchIndex::in_ram()?;
         block_on(idx.rebuild_with(&s, &readers))?;
-        assert_eq!(idx.search("xyz", 10)?, vec!["h-custom"]);
+        assert_eq!(idx.search("qqq", 10)?, vec!["h-custom"]);
+        // 原文の語は入らない
+        assert!(idx.search("xyz", 10)?.is_empty());
+        // 既定の reader（.custom は読めない拡張子）では、UTF-8 の原文がそのまま入る
+        let idx2 = SearchIndex::in_ram()?;
+        block_on(idx2.rebuild(&s))?;
+        assert_eq!(idx2.search("xyz", 10)?, vec!["h-custom"]);
+        assert!(idx2.search("qqq", 10)?.is_empty());
         Ok(())
     }
 

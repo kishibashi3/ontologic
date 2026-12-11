@@ -328,7 +328,7 @@ RDF 1.2 の reifier と RDF-star の意味の違い: RDF-star の引用三つ組
 
 ### 5.5 #105 (c): 検索の結果から `facts_by_source`、索引の作り直し中の `confirm`
 
-§9.3 (2)(3) を、`ontologic-search`（Tantivy。#125・#126）の索引で測った（`crates/ontologic-search/examples/measure_search.rs`。`cargo run --release -p ontologic-search --features persistent --example measure_search`）。release、永続ストア、この VM（4 コア）。索引はメモリ内（`SearchIndex::in_ram`）で、本文は 1〜2 文字の n-gram（#126）。
+§9.3 (2)(3) を、`ontologic-search`（Tantivy。#125・#126）の索引で測った（`crates/ontologic-search/examples/measure_search.rs`。`cargo run --release -p ontologic-search --features persistent --example measure_search`）。release、永続ストア、この VM（4 コア）。索引はメモリ内（`SearchIndex::in_ram`）で、本文は 1〜2 文字の n-gram（#126）。**この節の値は、#127（出現回数を見るスコア `WithFreqs`、同点の全ヒット取得）より前の索引で測った。#127 の後の値は測り直していない**（`search` が全ヒットのスコアを取るようになり、検索の時間は変わりうる）。
 
 **(2) 検索 → `facts_by_source`**: 確定層 100,000 件（1,000 件ずつの confirm）、記録 1,000 件（1 記録あたり 100 事実）。検索は 5 つの記録の固有の語（`rec{i}x`）で 1 件ずつ、ヒットした記録の `facts_by_source(記録, 位置なし)`（100 件）を引く。5 記録の中央値 [最小–最大]、ms。
 
