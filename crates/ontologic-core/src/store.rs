@@ -83,10 +83,11 @@ impl Store<OxigraphBackend> {
         Ok(Store::with_backend(OxigraphBackend::in_memory()?))
     }
 
-    /// 永続の Oxigraph（RocksDB）で開く。
+    /// 永続の Oxigraph（RocksDB）で開く。feature `persistent` が要る。
     ///
     /// # Errors
     /// 開けないとき。
+    #[cfg(feature = "persistent")]
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, Error> {
         Ok(Store::with_backend(OxigraphBackend::open(path)?))
     }

@@ -37,6 +37,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test
 
+  # 永続化（RocksDB。C++ のビルド）を使わない構成でも、ontologic-core が通ることを確かめる（library-api §9.1）。
+  # 既存のジョブ（上と下）はワークスペース全体で、ontologic-cli が persistent を有効にするため C++ のビルドを含む。
+  core-no-persistent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: rocksdb が依存に入らないこと
+        run: |
+          if cargo tree -p ontologic-core --no-default-features -e normal | grep -i rocksdb; then
+            echo "ontologic-core の既定の構成に rocksdb が入っている" >&2
+            exit 1
+          fi
+      - run: cargo clippy -p ontologic-core --all-targets --no-default-features -- -D warnings
+      - run: cargo test -p ontologic-core --no-default-features
+
   release-dashboard:
     runs-on: ubuntu-24.04
     steps:
