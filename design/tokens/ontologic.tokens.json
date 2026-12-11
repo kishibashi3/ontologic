@@ -1206,7 +1206,7 @@
           },
           "fill-hover": {
             "$type": "color",
-            "$value": "{primitive.color.indigo.5}"
+            "$value": "{primitive.color.indigo.7}"
           },
           "text": {
             "$type": "color",

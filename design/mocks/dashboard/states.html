@@ -45,6 +45,11 @@
     <!-- 1. 読み込み中 -->
     <div class="state">
       <span class="state__label">1. 読み込み中（/api/dashboard の応答待ち）</span>
+      <div class="tile" aria-hidden="true">
+        <span class="tile__icon"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg></span>
+        <div><div class="tile__label">未確定の提案</div><span class="skeleton" style="width: 48px; height: 32px; margin-top: 4px"></span></div>
+        <span></span>
+      </div>
       <section class="card" aria-busy="true" aria-labelledby="s1">
         <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg><h2 id="s1">課題・宿題</h2></div>
         <p class="visually-hidden" role="status">案件を読み込んでいます。</p>
@@ -95,7 +100,7 @@
           <div class="tile__label">未解決の問題</div>
           <div class="tile__value"><span class="tile__figure">0</span><span class="tile__unit">件</span></div>
         </div>
-        <button class="button button--quiet" type="button" disabled>一覧</button>
+        <button class="button button--quiet" type="button" disabled aria-label="未解決の問題の一覧">一覧</button>
       </div>
     </div>
 
@@ -127,7 +132,7 @@
           </div>
           <p class="status">検索結果 <span class="num">1</span> 件</p>
           <ul class="hits">
-            <li><div class="hits__head"><a class="hits__origin" href="#">docs/計画書.md</a><span class="hits__meta">line:88 · v7</span></div><p class="hits__text">見積の範囲外: 旧システムの 2019 年以前のデータの移行。</p></li>
+            <li><div class="hits__head"><a class="hits__origin" href="#">docs/計画書.md</a><span class="hits__meta">line:88 · 現行</span></div><p class="hits__text">見積の範囲外: 旧システムの 2019 年以前のデータの移行。</p></li>
           </ul>
         </div>
       </section>
@@ -148,20 +153,35 @@
       </section>
     </div>
 
+    <!-- 8b. 検索: 索引が無い（503） -->
+    <div class="state">
+      <span class="state__label">8b. 全文検索: 索引が無い（/api/record-search の 503、本文はサーバーの文言）</span>
+      <section class="card" aria-labelledby="s8b">
+        <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h2 id="s8b">記録の全文検索</h2></div>
+        <div class="card__body search">
+          <div class="search__row">
+            <div class="field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input class="input" type="search" value="見積" aria-label="検索語"></div>
+            <button class="button button--primary" type="button">検索</button>
+          </div>
+          <div class="notice notice--warning" role="status"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p>記録の索引が見つかりません (/home/user/project/.ontologic/records.idx)</p></div>
+        </div>
+      </section>
+    </div>
+
     <!-- 9. 極端な値 -->
     <div class="state">
       <span class="state__label">9. 極端な値（桁の多い件数、pm 以外の長い IRI、長い名前空間、出典が多い）</span>
       <section class="card" aria-labelledby="s9">
         <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><h2 id="s9">型ごとの件数</h2><span class="count">214 型</span></div>
         <ul class="types">
-          <li title="http://www.w3.org/ns/prov#Entity"><span class="types__name"><span class="types__curie">prov:Entity</span></span><span class="types__count">1,204,388</span><span class="types__bar" aria-hidden="true"><span style="width: 100%"></span></span></li>
-          <li title="https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria"><span class="types__name"><span class="types__curie">https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria</span></span><span class="types__count">48,210</span><span class="types__bar" aria-hidden="true"><span style="width: 4%"></span></span></li>
-          <li title="https://vocab.u-biosis.com/ontologic/pm#Person"><span class="types__name"><span class="types__curie">pm:Person</span></span><span class="types__count">7</span><span class="types__bar" aria-hidden="true"><span style="width: 1%"></span></span></li>
+          <li><div class="types__row" title="http://www.w3.org/ns/prov#Entity"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t1" aria-label="http://www.w3.org/ns/prov#Entity の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">http://www.w3.org/ns/prov#Entity</span></span><span class="types__count">1,204,388</span><span class="types__bar" aria-hidden="true"><span style="width: 100%"></span></span></div><ul class="list types__members" id="x-t1" hidden></ul></li>
+          <li><div class="types__row" title="https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t2" aria-label="https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">https://example.com/vocab/client-specific/deliverables/ContractualDeliverableWithAcceptanceCriteria</span></span><span class="types__count">48,210</span><span class="types__bar" aria-hidden="true"><span style="width: 4%"></span></span></div><ul class="list types__members" id="x-t2" hidden></ul></li>
+          <li><div class="types__row" title="https://vocab.u-biosis.com/ontologic/pm#Person"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-t3" aria-label="pm:Person の個体"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="types__name"><span class="types__curie">pm:Person</span></span><span class="types__count">7</span><span class="types__bar" aria-hidden="true"><span style="width: 1%"></span></span></div><ul class="list types__members" id="x-t3" hidden></ul></li>
         </ul>
         <div class="subhead"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-person"/></svg>人</div>
         <ul class="list">
-          <li><span class="grow ind" style="white-space: normal"><span class="ind__ns">株式会社サンプル情報システム事業本部第二開発部</span><span class="ind__dot">.</span>長谷川</span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>9e04c7b3<span class="source__loc">· line:1204</span></a><span class="source-more">+38</span></li>
-          <li><span class="grow ind"><span class="ind__ns">A\.部</span><span class="ind__dot">.</span>田中</span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:8</span></a></li>
+          <li><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-p1" aria-label="株式会社サンプル情報システム事業本部第二開発部.長谷川 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">株式会社サンプル情報システム事業本部第二開発部</span><span class="ind__dot">.</span>長谷川</span></span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>9e04c7b3<span class="source__loc">· line:1204</span></a><button class="source-more" type="button" aria-expanded="false" aria-controls="x-p1" aria-label="ほかに出典 38 件">+38</button></div><dl class="fields list__detail" id="x-p1" hidden></dl></li>
+          <li><div class="list__row"><button class="button button--quiet button--icon" type="button" aria-expanded="false" aria-controls="x-p2" aria-label="A\.部.田中 の詳細"><svg class="icon icon--chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="grow"><span class="ind"><span class="ind__ns">A\.部</span><span class="ind__dot">.</span>田中</span></span><a class="source" href="#"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:8</span></a></div><dl class="fields list__detail" id="x-p2" hidden></dl></li>
         </ul>
       </section>
     </div>

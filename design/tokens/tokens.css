@@ -160,7 +160,7 @@
   --color-accent-bg: var(--p-color-indigo-10);
   --color-accent-border: var(--p-color-indigo-8);
   --color-accent-fill: var(--p-color-indigo-6);
-  --color-accent-fill-hover: var(--p-color-indigo-5);
+  --color-accent-fill-hover: var(--p-color-indigo-7);
   --color-accent-text: var(--p-color-indigo-4);
   --color-warning-bg: var(--p-color-amber-10);
   --color-warning-border: var(--p-color-amber-8);
@@ -198,7 +198,7 @@
     --color-accent-bg: var(--p-color-indigo-10);
     --color-accent-border: var(--p-color-indigo-8);
     --color-accent-fill: var(--p-color-indigo-6);
-    --color-accent-fill-hover: var(--p-color-indigo-5);
+    --color-accent-fill-hover: var(--p-color-indigo-7);
     --color-accent-text: var(--p-color-indigo-4);
     --color-warning-bg: var(--p-color-amber-10);
     --color-warning-border: var(--p-color-amber-8);

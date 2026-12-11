@@ -35,7 +35,8 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .icon--sm { width: 14px; height: 14px; }
 .num { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--font-mono); font-size: var(--text-caption); }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
 
 /* ---------- 上の帯 ---------- */
 
@@ -133,6 +134,7 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .button--primary:hover { background: var(--color-accent-fill-hover); border-color: var(--color-accent-fill-hover); }
 .button--quiet { height: var(--row-compact); border-color: transparent; background: transparent; color: var(--color-text-muted); }
 .button--quiet:hover { background: var(--color-bg-hover); color: var(--color-text-default); }
+.button--icon { width: var(--row-compact); padding: 0; flex: none; }
 .button[aria-expanded="true"] .icon--chevron { transform: rotate(90deg); }
 
 /* ---------- カード（各断面の入れ物） ---------- */
@@ -220,6 +222,7 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 
 .ind { white-space: nowrap; }
+.list .grow .ind { white-space: normal; overflow-wrap: anywhere; }
 .ind__ns { color: var(--color-text-faint); }
 .ind__dot { color: var(--color-text-faint); }
 
@@ -246,19 +249,32 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 .source:hover { background: var(--color-accent-bg); text-decoration: none; }
 .source__loc { color: var(--color-text-muted); }
-.source-more { font-size: var(--text-caption); color: var(--color-text-muted); margin-left: var(--space-inline-xs); white-space: nowrap; }
+.source-more {
+  display: inline-flex; align-items: center;
+  height: var(--chip-height); padding: 0 var(--space-inline-sm); margin-left: var(--space-inline-xs);
+  font: inherit; font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--color-text-muted);
+  background: transparent; border: var(--stroke-hairline) solid var(--color-border-default); border-radius: var(--chip-radius);
+  cursor: pointer; white-space: nowrap;
+}
+.source-more:hover { background: var(--color-bg-hover); color: var(--color-text-default); }
+.source-more[aria-expanded="true"] { color: var(--color-accent-text); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
+.iri { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-muted); overflow-wrap: anywhere; }
 .source-none { display: inline-flex; align-items: center; gap: var(--space-inline-xs); font-size: var(--text-small); color: var(--color-text-faint); }
 
 /* ---------- 一覧（提案・問題・関係者） ---------- */
 
-.list > li {
+.list > li { border-bottom: var(--stroke-hairline) solid var(--color-border-subtle); }
+.list > li:last-child { border-bottom: 0; }
+.list__row, .list > li:not(:has(> .list__row)) {
   display: flex; align-items: center; gap: var(--space-inline-md);
   min-height: var(--table-row-height);
-  padding: var(--space-inline-xs) var(--space-inline-lg);
-  border-bottom: var(--stroke-hairline) solid var(--color-border-subtle);
+  padding: var(--space-inline-xs) var(--space-inline-lg) var(--space-inline-xs) var(--space-inline-xs);
 }
-.list > li:last-child { border-bottom: 0; }
-.list > li:hover { background: var(--color-bg-hover); }
+.list > li:not(:has(> .list__row)) { padding-left: var(--space-inline-lg); }
+.list__row:hover { background: var(--color-bg-hover); }
+.list > li.is-open { background: var(--color-bg-selected); box-shadow: inset 3px 0 0 var(--color-accent-fill); }
+.list > li.is-open > .list__row:hover { background: transparent; }
+.list__detail { padding: 0 var(--space-inline-lg) var(--space-stack-sm) 48px; }
 .list .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .list .id { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-muted); }
 
@@ -271,19 +287,23 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---------- 型ごとの件数 ---------- */
 
-.types > li {
-  position: relative;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-inline-md);
-  min-height: var(--row-default);
-  padding: var(--space-inline-xs) var(--space-inline-lg);
-  border-bottom: var(--stroke-hairline) solid var(--color-border-subtle);
-}
+.types > li { border-bottom: var(--stroke-hairline) solid var(--color-border-subtle); }
 .types > li:last-child { border-bottom: 0; }
+.types__row {
+  position: relative;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-inline-sm);
+  min-height: var(--row-default);
+  padding: var(--space-inline-xs) var(--space-inline-lg) var(--space-inline-xs) var(--space-inline-xs);
+}
+.types__row:hover { background: var(--color-bg-hover); }
+.types > li.is-open > .types__row { background: var(--color-bg-selected); box-shadow: inset 3px 0 0 var(--color-accent-fill); }
+.types__members { border-top: var(--stroke-hairline) solid var(--color-border-subtle); background: var(--color-bg-subtle); }
+.types__members .list__detail { padding-left: 48px; }
 .types__name { display: grid; min-width: 0; }
 .types__curie { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .types__iri { display: none; font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .types__count { font-variant-numeric: tabular-nums; text-align: right; font-weight: var(--font-weight-medium); }
-.types__bar { position: absolute; left: var(--space-inline-lg); right: var(--space-inline-lg); bottom: 0; height: 2px; background: var(--color-border-subtle); }
+.types__bar { position: absolute; left: 44px; right: var(--space-inline-lg); bottom: 0; height: 2px; background: var(--color-border-subtle); }
 .types__bar > span { display: block; height: 100%; background: var(--color-accent-fill); }
 
 /* ---------- 全文検索 ---------- */

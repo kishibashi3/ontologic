@@ -10,7 +10,7 @@
 | `tools/build_tokens.py` | `tokens.css` と `contrast.md` を生成する。Python 3 の標準ライブラリだけで動く | 直す |
 | `mocks/<画面>/` | 画面ごとの静的 HTML のモック・PNG・指定（`spec.md`） | 直す |
 
-トークンを変えたら、repo の根で次を実行し、生成物も同じ commit に入れる。コントラストの比が基準に届かない組があると、終了コード 1 で止まる。
+トークンを変えたら、repo の根で次を実行し、生成物も同じ commit に入れる。次のどれかに当たると、終了コード 1 で止まる: コントラストの比が基準に届かない組がある、参照先が無いか参照が輪になっている、部品の層が役割の層以外を参照している、色に不透明でない `alpha` がある、`design/mocks/` の CSS が素の値の変数 `--p-*` を読んでいる。
 
 ```bash
 python3 design/tools/build_tokens.py

@@ -11,9 +11,13 @@ OKLCH を sRGB に変換し（色域の外は切り詰める）、WCAG 2.2 の�
 | `text.muted` | `bg.subtle` | 弱い文字（表の見出しの行） | 4.5:1 | 7.22 合格 | 6.93 合格 |
 | `text.faint` | `bg.surface` | 記録なし・名前空間 | 4.5:1 | 5.31 合格 | 5.22 合格 |
 | `text.faint` | `bg.selected` | 記録なし（選択中の行） | 4.5:1 | 5.00 合格 | 4.69 合格 |
+| `text.faint` | `bg.subtle` | 名前空間（型の個体の一覧） | 4.5:1 | 5.12 合格 | 4.91 合格 |
+| `text.muted` | `bg.selected` | IRI・列名（開いた行） | 4.5:1 | 7.05 合格 | 6.63 合格 |
+| `accent.text` | `bg.selected` | 出典の札（開いた行） | 4.5:1 | 6.48 合格 | 8.19 合格 |
 | `accent.text` | `bg.surface` | リンク・出典の札 | 4.5:1 | 6.88 合格 | 9.11 合格 |
 | `accent.text` | `accent.bg` | アクセントの札 | 4.5:1 | 6.48 合格 | 8.19 合格 |
 | `text.on-fill` | `accent.fill` | 主ボタンの文字 | 4.5:1 | 4.97 合格 | 4.97 合格 |
+| `text.on-fill` | `accent.fill-hover` | 主ボタンの文字（hover） | 4.5:1 | 6.88 合格 | 6.88 合格 |
 | `warning.text` | `warning.bg` | 注意の文字 | 4.5:1 | 7.28 合格 | 8.50 合格 |
 | `danger.text` | `danger.bg` | エラーの文字 | 4.5:1 | 5.95 合格 | 7.36 合格 |
 | `success.text` | `success.bg` | 成功の文字 | 4.5:1 | 7.23 合格 | 8.34 合格 |
