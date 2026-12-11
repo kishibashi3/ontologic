@@ -187,6 +187,9 @@ async fn source_is_required<B: Backend>(c: &Ctx<B>) {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].fact.object(), &Term::NoRecord);
     assert_eq!(rows[0].fact.source().record(), &rid("r1"));
+    // 登録済みかだけを本文を読まずに返し、`record` と食い違わない（#194）
+    assert!(amust(c.store.backend().record_exists(&rid("r1"))).await);
+    assert!(!amust(c.store.backend().record_exists(&rid("none"))).await);
 }
 
 async fn proposal_and_confirmation_are_separate<B: Backend>(c: &Ctx<B>) {

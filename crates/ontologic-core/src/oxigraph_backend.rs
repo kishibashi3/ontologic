@@ -1253,6 +1253,10 @@ impl Backend for OxigraphBackend {
         self.record_now(id)
     }
 
+    async fn record_exists(&self, id: &RecordId) -> BResult<bool> {
+        self.exists(&node("record", &hex(id.as_str().as_bytes())))
+    }
+
     async fn record_origins(&self) -> BResult<Vec<(RecordId, String)>> {
         let _guard = self.lock()?;
         self.record_origins_now()
