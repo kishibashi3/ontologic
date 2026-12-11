@@ -13,6 +13,8 @@ use ontologic_core::conformance::block_on;
 use ontologic_core::model::{
     Actor, Approver, Candidate, Fact, IndividualId, Iri, Literal, Location, Namespace, Term,
 };
+use ontologic_core::record_readers::RecordReaders;
+use ontologic_core::records::RecordIndex;
 use ontologic_core::{FUNCTIONAL, OxigraphBackend, Store};
 
 type S = Store<OxigraphBackend>;
@@ -30,10 +32,10 @@ fn iri(s: &str) -> Iri {
 }
 
 /// n 人の個体（各 1 つの型、所属 1 つ、決定者 1 つ）と n/10 の組織。矛盾は 1%（決定者が 2 つ）、型の不適合は 1%（所属先が組織でない）。
-fn build(n: usize) -> S {
+fn build(n: usize, index: Option<&mut RecordIndex>) -> S {
     block_on(async {
         let s = Store::in_memory().expect("mem");
-        let rec = s
+        let mut rec = s
             .register_record(NewRecord {
                 body: b"x".to_vec(),
                 origin: "bench/r".into(),
@@ -86,9 +88,28 @@ fn build(n: usize) -> S {
                 ));
             }
         }
+        // 索引つき: 本文は事実の数だけの行（位置 L1…）。
+        let mut loc_prefix = "l";
+        if let Some(ix) = index {
+            let dir =
+                std::env::temp_dir().join(format!("measure_verify_{n}_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("dir");
+            // 1 行 1 バイト。`Store::source` は呼ぶたびに本文を丸ごと読むので、構築が事実の数の 2 乗で遅くなるのを抑える。
+            let body = "x\n".repeat(rows.len());
+            std::fs::write(dir.join("r.txt"), body).expect("write");
+            ix.ingest(&s, &dir, &RecordReaders::default())
+                .await
+                .expect("ingest");
+            std::fs::remove_dir_all(&dir).ok();
+            rec = ix.list().expect("list").remove(0).id;
+            loc_prefix = "L";
+        }
         for (s_, p, o, k) in rows {
             let src = s
-                .source(&rec, Location::new(format!("l{k}")).expect("loc"))
+                .source(
+                    &rec,
+                    Location::new(format!("{loc_prefix}{k}")).expect("loc"),
+                )
                 .await
                 .expect("src");
             cands.push(Candidate::AddFact(Fact::new(s_, iri(&p), o, src)));
@@ -117,13 +138,14 @@ fn main() {
                 .collect()
         },
     );
+    let indexed_sizes = sizes.clone();
     println!("## 検算の規模（ms、各 3 回の中央値 [最小–最大]、メモリ内）\n");
     println!(
         "| 個体数 | 事実の数 | 矛盾 | 型の不適合 | `check_contradictions` | `check_types` | `check_sources`（索引なし） | `open_contradictions` + `open_type_issues` | 構築 |\n|---|---|---|---|---|---|---|---|---|"
     );
     for n in sizes {
         let t = Instant::now();
-        let s = build(n);
+        let s = build(n, None);
         let build_ms = ms(t);
         let facts = block_on(s.facts(&Default::default(), None))
             .expect("facts")
@@ -153,6 +175,31 @@ fn main() {
             med(ty),
             med(so),
             a + b
+        );
+    }
+    println!(
+        "\n## `check_sources`（`RecordIndex` つき、ms、各 3 回の中央値 [最小–最大]、メモリ内）\n\n| 事実の数（本文の行数） | 確かめた（位置あり） | 位置なし | 確かめていない | 時間 | 索引の作成（ingest） |\n|---|---|---|---|---|---|"
+    );
+    for n in indexed_sizes {
+        let mut ix = RecordIndex::open(":memory:").expect("index");
+        let t = Instant::now();
+        let s = build(n, Some(&mut ix));
+        let build_ms = ms(t);
+        let mut times = vec![];
+        let mut r = None;
+        for _ in 0..3 {
+            let t = Instant::now();
+            r = Some(block_on(s.check_sources(Some(&ix), None)).expect("s"));
+            times.push(ms(t));
+        }
+        let r = r.expect("report");
+        println!(
+            "| {} | {} | {} | {} | {} | （構築に含む {build_ms:.0}） |",
+            r.checked,
+            r.location_verified,
+            r.missing_locations.len(),
+            r.location_unchecked,
+            med(times)
         );
     }
     println!(
