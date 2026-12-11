@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ontologic-core", "crates/ontologic-cli", "crates/proto-backend-eval"]
+members = ["crates/ontologic-core", "crates/ontologic-cli", "crates/ontologic-search", "crates/proto-backend-eval"]
 
 [workspace.package]
 version = "0.0.0"

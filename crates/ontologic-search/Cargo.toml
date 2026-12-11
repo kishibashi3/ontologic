@@ -1,0 +1,13 @@
+[package]
+name = "ontologic-search"
+description = "記録の原文の全文検索の索引（Tantivy）。Backend の外に置く派生物（docs/library-api.md §9.3）"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ontologic-core = { path = "../ontologic-core" }
+tantivy = "0.27.0"
+
+[lints]
+workspace = true
