@@ -419,11 +419,11 @@ C1〜C3 は、目安超過（下の (3) の A の 1 回）の再現を確かめ�
 | oxigraph 直接・flush あり | `measure_open_raw <dir> 100000 1 4` | 4 回、待ち 0 秒、drop 前に `flush()`（294 ms） |
 | `Store` 経由・修正後 | `measure_open <dir> 100000 3` | 3 回、待ち 0 秒、`Drop` で flush |
 
-load と uptime は表の行ごとに添えた値（開始時 load）のとおり。ログの全文は残していないので、再測定は上のコマンドで行う。
+load と uptime は、開始時 load を添えた行はその値のとおり。添えていない行は記録がない。ログの全文は残していないので、再測定は上のコマンドで行う。
 
 #### 処理ごとの時間と保存量（#142、`measure_open_parts`）
 
-`Store::open` は `OxigraphBackend::open` が `OxStore::open`（RocksDB を開く）を呼ぶだけで、記録索引の SQLite を開く処理も標準語彙の照合も、open の中では行わない。したがって open の時間は RocksDB を開く時間にほぼ等しい。実測は `Store` が書いたディレクトリを `Store::open` と oxigraph 直接の `Store::open` で交互に開いた（各 3 回、drop 後の待ち 0 秒、`Store` の drop は flush 込み）。
+`Store::open` は `OxigraphBackend::open` が `OxStore::open`（RocksDB を開く）を呼ぶだけで、記録索引の SQLite を開く処理も標準語彙の照合も、open の中では行わない。したがって open の時間は RocksDB を開く時間にほぼ等しい。実測は `Store` が書いたディレクトリを `Store::open` と oxigraph 直接の `Store::open` で交互に開いた（各 3 回、drop 後の待ち 0 秒、`Store` の drop は flush 込み）。各回の順は oxigraph 直接 → `Store::open` で、表の `Store::open` は各回の 2 回目の open の値（直前に oxigraph 直接の open・drop を済ませている）。
 
 | 件数 | 保存量 | quad 数 | `Store` の drop（flush 込み） | oxigraph 直接 open | `Store::open` | quad 数を数える `len()` |
 |---|---|---|---|---|---|---|
@@ -440,7 +440,7 @@ load と uptime は表の行ごとに添えた値（開始時 load）のとお�
 
 示せていない範囲: 100 万件の「修正前」（flush なしの最初の開き直し）は測り直していない。#117 では 100 万件でも 29 秒だったので、件数に比例しない理由（再生量が memtable の上限で頭打ちになる可能性）は未確認。修正後の開き直しは 100 万件でも約 40 ms（上の表）。約 17 倍の差のうち、保存量（約 10 倍の quad）で説明できない残りは未確認。クラッシュ後の最初の開き直しは、この修正では速くならない。
 
-`Drop` の flush は呼び出し元のスレッドを止める。`Store` 経由の drop は 10 万件で約 3.6 s、100 万件で約 5.2 s（oxigraph 直接・10 万 quad は 294 ms）。いまの呼び出し元は CLI だけなので直さない。決定 0013（実行器を塞がない）に照らすと、非同期の実行器の上で `Store` を drop する呼び出し元が現れたときは、drop の flush が実行器を塞ぐ。そのときは flush を別スレッドへ出すか、明示の `close` を設ける必要がある。
+`Drop` の flush は呼び出し元のスレッドを止める。`Store` 経由の drop は 10 万件で約 3.6 s、100 万件で約 5.2 s（oxigraph 直接・10 万 quad は 294 ms）。いまの呼び出し元は CLI だけで、CLI の record・view は current_thread の tokio の上で `Store` をすでに drop している（`crates/ontologic-cli/src/main.rs:48`）。測定した drop は同期の呼び出しなので、実行器の上での塞ぎ方は測っていない。判断は変えず、直さない。決定 0013（実行器を塞がない）に照らすと、非同期の実行器の上で `Store` を drop する呼び出し元が現れたときは、drop の flush が実行器を塞ぐ。そのときは flush を別スレッドへ出すか、明示の `close` を設ける必要がある。
 
 ### 5.7 #108: 永続の `confirm` がメモリ内の約 6 倍かかる理由
 
