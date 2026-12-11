@@ -130,15 +130,15 @@ fn main() {
             eprintln!("load {total}: {:.1}s", t.elapsed().as_secs_f64());
             let mut a = vec![];
             let mut b = vec![];
-            for r in 0..RUNS {
+            for rec in recs.iter().take(RUNS) {
                 let t = Instant::now();
                 let x = s
-                    .facts_by_source(&recs[r], Some(&Location::new("l5").expect("l")), None)
+                    .facts_by_source(rec, Some(&Location::new("l5").expect("l")), None)
                     .await
                     .expect("q");
                 a.push(t.elapsed().as_secs_f64() * 1000.0);
                 let t = Instant::now();
-                let y = s.facts_by_source(&recs[r], None, None).await.expect("q");
+                let y = s.facts_by_source(rec, None, None).await.expect("q");
                 b.push(t.elapsed().as_secs_f64() * 1000.0);
                 eprintln!("hits {} / {}", x.len(), y.len());
             }
