@@ -43,102 +43,262 @@
 <div class="main">
   <header class="crumbs"><nav aria-label="現在位置"><ol><li><a href="../dashboard/index.html">基幹システム更新</a></li><li>見る</li><li aria-current="page">WBS</li></ol></nav></header>
   <main class="page">
-    <div class="title"><h1>WBS</h1><p>作業の階層と、各作業の担当・期限・出典</p></div>
+    <div class="title"><h1>WBS</h1><p>基幹システム更新の成果物、担当作業、日程</p></div>
     <div class="waiting"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg><span class="waiting__item">確定を待つ提案 <strong>7</strong> 件</span><span class="waiting__item">未解決の問題 <strong>3</strong> 件</span><span class="spacer"></span><a class="button" href="../resolve/index.html">問題解決で確かめる</a></div>
+
+    <section class="schedule" aria-labelledby="schedule-heading">
+      <div class="sheet__head"><h2 id="schedule-heading">作業日程</h2><span class="schedule-month">2026年12月</span></div>
+      <p class="schedule-key"><span class="schedule-key__bar">作業期間</span><span class="schedule-key__arrow">完了後に着手</span><span class="schedule-key__milestone">マイルストーン</span></p>
+      <p class="schedule-hint" id="schedule-hint">横にスクロールして日付を確認できます。</p>
+      <div class="schedule-scroll" role="region" aria-label="作業日程のガントチャート" aria-describedby="schedule-hint" tabindex="0">
+        <div class="schedule-board">
+          <div class="schedule-axis" aria-hidden="true">
+            <span class="schedule-label">作業・開始日・期間</span>
+            <div class="schedule-days"><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span><span>25</span><span>26</span><span>27</span></div>
+          </div>
+          <div class="schedule-row schedule-milestones">
+            <span class="schedule-label">マイルストーン</span>
+            <ul class="schedule-track" role="list">
+              <li class="schedule-anchor" style="--start:8"><a class="schedule-milestone" data-line="18" aria-controls="source-page" href="record.html#line-18"><span class="schedule-diamond" aria-hidden="true"></span><span><time datetime="2026-12-18">12/18</time> 移行準備完了</span></a></li>
+              <li class="schedule-anchor" style="--start:12"><a class="schedule-milestone" data-line="19" aria-controls="source-page" href="record.html#line-19"><span class="schedule-diamond" aria-hidden="true"></span><span><time datetime="2026-12-22">12/22</time> 切替可否判定</span></a></li>
+              <li class="schedule-anchor" style="--start:14"><a class="schedule-milestone" data-line="20" aria-controls="source-page" href="record.html#line-20"><span class="schedule-diamond" aria-hidden="true"></span><span><time datetime="2026-12-24">12/24</time> 本番切替</span></a></li>
+            </ul>
+          </div>
+          <ol class="schedule-tasks" role="list" aria-label="作業期間と先行作業">
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-8" class="dependency-link"><span class="work-id">1</span> 移行準備資料をまとめる</a><span class="schedule-dates"><time datetime="2026-12-10">12/10</time> 開始 · 9 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:0; --days:9"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-9" class="dependency-link"><span class="work-id">1.1</span> 移行対象と文字コードを記録</a><span class="schedule-dates"><time datetime="2026-12-10">12/10</time> 開始 · 6 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:0; --days:6"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-13" class="dependency-link"><span class="work-id">2</span> リハーサル結果をまとめる</a><span class="schedule-dates"><time datetime="2026-12-19">12/19</time> 開始 · 4 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:9; --days:4"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-16" class="dependency-link"><span class="work-id">3</span> 本番切替後の確認結果をまとめる</a><span class="schedule-dates"><time datetime="2026-12-24">12/24</time> 開始 · 3 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:14; --days:3"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-10" class="dependency-link"><span class="work-id">1.1.1</span> 旧システムの台帳を照合</a><span class="schedule-dates"><time datetime="2026-12-10">12/10</time> 開始 · 3 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:0; --days:3"></span><span class="schedule-edge-start" style="--from:3"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-11" class="dependency-link"><span class="work-id">1.1.2</span> 移行データの文字コードを確認</a><span class="schedule-dates"><time datetime="2026-12-13">12/13</time> 開始 · 3 日間</span><span class="visually-hidden">先行作業 旧システムの台帳を照合</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:3; --days:3"></span>
+                <span class="schedule-edge" style="--from:3; --gap:0"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-12" class="dependency-link"><span class="work-id">1.2</span> 切替と切り戻しの手順を作成</a><span class="schedule-dates"><time datetime="2026-12-14">12/14</time> 開始 · 5 日間</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:4; --days:5"></span><span class="schedule-edge-start" style="--from:9"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-14" class="dependency-link"><span class="work-id">2.1</span> テスト環境へデータを投入</a><span class="schedule-dates"><time datetime="2026-12-19">12/19</time> 開始 · 3 日間</span><span class="visually-hidden">先行作業 切替と切り戻しの手順を作成</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:9; --days:3"></span><span class="schedule-edge-start" style="--from:12"></span>
+                <span class="schedule-edge" style="--from:9; --gap:0"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-15" class="dependency-link"><span class="work-id">2.2</span> 投入前後の差分を検査</a><span class="schedule-dates"><time datetime="2026-12-22">12/22</time> 開始 · 1 日間</span><span class="visually-hidden">先行作業 テスト環境へデータを投入</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:12; --days:1"></span><span class="schedule-edge-start" style="--from:13"></span>
+                <span class="schedule-edge" style="--from:12; --gap:0"></span>
+              </div>
+            </li>
+            <li class="schedule-row">
+              <div class="schedule-label"><a href="#work-17" class="dependency-link"><span class="work-id">3.1</span> 切替後の初回集計を照合</a><span class="schedule-dates"><time datetime="2026-12-25">12/25</time> 開始 · 2 日間</span><span class="visually-hidden">先行作業 投入前後の差分を検査</span></div>
+              <div class="schedule-track" aria-hidden="true"><span class="schedule-bar" style="--start:15; --days:2"></span>
+                <span class="schedule-edge" style="--from:13; --gap:2"></span>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
     <section class="work-section" aria-labelledby="work-heading">
-      <div class="sheet__head"><h2 id="work-heading">作業階層</h2><span class="count">10 件</span></div>
-      <div class="work-columns" aria-hidden="true"><span>作業</span><span>担当</span><span>期限</span><span>出典</span></div>
-      <ul class="work-tree" role="list" aria-label="作業階層">
+      <div class="sheet__head"><h2 id="work-heading">成果物の内訳</h2><span class="count">10 件</span></div>
+      <div class="work-columns" aria-hidden="true"><span>成果物</span><span>担当</span><span>期限</span><span>出典</span><span>詳細</span></div>
+      <ul class="work-tree" role="list" aria-label="成果物の内訳">
   <li>
-    <div class="work-row work-row--branch">
-      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-1" aria-label="移行準備の子作業"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">1</span><span>移行準備</span></div>
+    <div class="work-row work-row--branch" id="work-8">
+      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-1" aria-label="移行準備資料の内訳"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">1</span><span>移行準備資料</span></div>
       <div class="work-owner"><span class="field-label">担当</span>移行班</div>
       <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-18">2026-12-18</time></div>
-      <div class="work-source"><a class="src" data-line="8" href="record.html#line-8" aria-controls="source-page" aria-label="移行準備の出典、移行計画の8行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">8 行</span></a></div>
+      <div class="work-source"><a class="src" data-line="8" href="record.html#line-8" aria-controls="source-page" aria-label="移行準備資料の出典、移行計画の8行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">8 行</span></a></div>
+      <button type="button" class="button detail-toggle" aria-label="移行準備資料の詳細" aria-controls="detail-8" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="work-detail" id="detail-8" hidden>
+      <dl>
+        <div><dt>作業名</dt><dd>移行準備資料をまとめる</dd></div>
+        <div><dt>作業内容</dt><dd>棚卸しと切替手順をまとめ、リハーサルに使う資料をそろえる。</dd></div>
+        <div><dt>成果物</dt><dd>移行準備資料</dd></div>
+      </dl>
     </div>
     <ul role="list" id="branch-1">
     <li>
-      <div class="work-row work-row--branch">
-        <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-1.1" aria-label="移行対象データの棚卸しの子作業"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">1.1</span><span>移行対象データの棚卸し</span></div>
+      <div class="work-row work-row--branch" id="work-9">
+        <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-1.1" aria-label="移行データ台帳の内訳"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">1.1</span><span>移行データ台帳</span></div>
         <div class="work-owner"><span class="field-label">担当</span>青木</div>
         <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-15">2026-12-15</time></div>
-        <div class="work-source"><a class="src" data-line="9" href="record.html#line-9" aria-controls="source-page" aria-label="移行対象データの棚卸しの出典、移行計画の9行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">9 行</span></a></div>
+        <div class="work-source"><a class="src" data-line="9" href="record.html#line-9" aria-controls="source-page" aria-label="移行データ台帳の出典、移行計画の9行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">9 行</span></a></div>
+        <button type="button" class="button detail-toggle" aria-label="移行データ台帳の詳細" aria-controls="detail-9" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="work-detail" id="detail-9" hidden>
+        <dl>
+          <div><dt>作業名</dt><dd>移行対象と文字コードを記録</dd></div>
+          <div><dt>作業内容</dt><dd>移行対象と文字コードを部門別に記録する。</dd></div>
+          <div><dt>成果物</dt><dd>移行データ台帳</dd></div>
+        </dl>
       </div>
       <ul role="list" id="branch-1.1">
       <li>
-        <div class="work-row">
-          <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.1.1</span><span>部門ごとの旧システムの台帳を照合する</span></div>
+        <div class="work-row" id="work-10">
+          <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.1.1</span><span>部門別データ一覧</span></div>
           <div class="work-owner"><span class="field-label">担当</span>青木</div>
           <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-12">2026-12-12</time></div>
-          <div class="work-source"><a class="src" data-line="10" href="record.html#line-10" aria-controls="source-page" aria-label="部門ごとの旧システムの台帳を照合するの出典、移行計画の10行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">10 行</span></a></div>
+          <div class="work-source"><a class="src" data-line="10" href="record.html#line-10" aria-controls="source-page" aria-label="部門別データ一覧の出典、移行計画の10行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">10 行</span></a></div>
+          <button type="button" class="button detail-toggle" aria-label="部門別データ一覧の詳細" aria-controls="detail-10" aria-expanded="true">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="work-detail" id="detail-10">
+          <dl>
+            <div><dt>作業名</dt><dd>旧システムの台帳を照合</dd></div>
+            <div><dt>作業内容</dt><dd>各部門の台帳と旧システムのテーブル一覧を突き合わせ、対象テーブル・管理部門・対象外の理由を記録する。</dd></div>
+            <div><dt>成果物</dt><dd>部門別データ一覧</dd></div>
+          </dl>
         </div>
       </li>
       <li>
-        <div class="work-row">
-          <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.1.2</span><span>移行データの文字コードを確認する</span></div>
+        <div class="work-row" id="work-11">
+          <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.1.2</span><span>文字コード調査票</span></div>
           <div class="work-owner"><span class="field-label">担当</span>佐藤</div>
           <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-15">2026-12-15</time></div>
-          <div class="work-source"><a class="src" data-line="11" href="record.html#line-11" aria-controls="source-page" aria-label="移行データの文字コードを確認するの出典、移行計画の11行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">11 行</span></a></div>
+          <div class="work-source"><a class="src" data-line="11" href="record.html#line-11" aria-controls="source-page" aria-label="文字コード調査票の出典、移行計画の11行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">11 行</span></a></div>
+          <button type="button" class="button detail-toggle" aria-label="文字コード調査票の詳細" aria-controls="detail-11" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="work-detail" id="detail-11" hidden>
+          <dl>
+            <div><dt>作業名</dt><dd>移行データの文字コードを確認</dd></div>
+            <div><dt>作業内容</dt><dd>移行対象のファイルからサンプルを採り、文字コードと変換時に確認する文字を記録する。</dd></div>
+            <div><dt>成果物</dt><dd>文字コード調査票</dd></div>
+          </dl>
         </div>
       </li>
     </ul>
     </li>
     <li>
-      <div class="work-row">
-        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.2</span><span>切替手順を作成する</span></div>
+      <div class="work-row" id="work-12">
+        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">1.2</span><span>切替手順書</span></div>
         <div class="work-owner"><span class="field-label">担当</span>森</div>
         <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-18">2026-12-18</time></div>
-        <div class="work-source"><a class="src" data-line="12" href="record.html#line-12" aria-controls="source-page" aria-label="切替手順を作成するの出典、移行計画の12行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">12 行</span></a></div>
+        <div class="work-source"><a class="src" data-line="12" href="record.html#line-12" aria-controls="source-page" aria-label="切替手順書の出典、移行計画の12行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">12 行</span></a></div>
+        <button type="button" class="button detail-toggle" aria-label="切替手順書の詳細" aria-controls="detail-12" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="work-detail" id="detail-12" hidden>
+        <dl>
+          <div><dt>作業名</dt><dd>切替と切り戻しの手順を作成</dd></div>
+          <div><dt>作業内容</dt><dd>停止、データ投入、検証、再開の手順を記し、切り戻しの判断条件と担当者を明記する。</dd></div>
+          <div><dt>成果物</dt><dd>切替手順書</dd></div>
+        </dl>
       </div>
     </li>
   </ul>
   </li>
   <li>
-    <div class="work-row work-row--branch">
-      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-2" aria-label="移行リハーサルの子作業"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">2</span><span>移行リハーサル</span></div>
+    <div class="work-row work-row--branch" id="work-13">
+      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="true" aria-controls="branch-2" aria-label="リハーサル報告書の内訳"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">2</span><span>リハーサル報告書</span></div>
       <div class="work-owner"><span class="field-label">担当</span>検証班</div>
       <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-22">2026-12-22</time></div>
-      <div class="work-source"><a class="src" data-line="13" href="record.html#line-13" aria-controls="source-page" aria-label="移行リハーサルの出典、移行計画の13行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">13 行</span></a></div>
+      <div class="work-source"><a class="src" data-line="13" href="record.html#line-13" aria-controls="source-page" aria-label="リハーサル報告書の出典、移行計画の13行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">13 行</span></a></div>
+      <button type="button" class="button detail-toggle" aria-label="リハーサル報告書の詳細" aria-controls="detail-13" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="work-detail" id="detail-13" hidden>
+      <dl>
+        <div><dt>作業名</dt><dd>リハーサル結果をまとめる</dd></div>
+        <div><dt>作業内容</dt><dd>投入結果と差分検査の結果をまとめ、本番切替の判断に使う。</dd></div>
+        <div><dt>成果物</dt><dd>リハーサル報告書</dd></div>
+      </dl>
     </div>
     <ul role="list" id="branch-2">
     <li>
-      <div class="work-row">
-        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">2.1</span><span>テスト環境へデータを投入する</span></div>
+      <div class="work-row" id="work-14">
+        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">2.1</span><span>テスト投入記録</span></div>
         <div class="work-owner"><span class="field-label">担当</span>小川</div>
         <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-21">2026-12-21</time></div>
-        <div class="work-source"><a class="src" data-line="14" href="record.html#line-14" aria-controls="source-page" aria-label="テスト環境へデータを投入するの出典、移行計画の14行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">14 行</span></a></div>
+        <div class="work-source"><a class="src" data-line="14" href="record.html#line-14" aria-controls="source-page" aria-label="テスト投入記録の出典、移行計画の14行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">14 行</span></a></div>
+        <button type="button" class="button detail-toggle" aria-label="テスト投入記録の詳細" aria-controls="detail-14" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="work-detail" id="detail-14" hidden>
+        <dl>
+          <div><dt>作業名</dt><dd>テスト環境へデータを投入</dd></div>
+          <div><dt>作業内容</dt><dd>手順書に沿って検証環境へ投入し、対象ごとの件数・所要時間・エラーを記録する。</dd></div>
+          <div><dt>成果物</dt><dd>テスト投入記録</dd></div>
+        </dl>
       </div>
     </li>
     <li>
-      <div class="work-row">
-        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">2.2</span><span>差分の検査結果を確認する</span></div>
+      <div class="work-row" id="work-15">
+        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">2.2</span><span>差分検査票</span></div>
         <div class="work-owner"><span class="field-label">担当</span><span class="muted">記録なし</span></div>
         <div class="work-due"><span class="field-label">期限</span><span class="muted">記録なし</span></div>
-        <div class="work-source"><a class="src" data-line="15" href="record.html#line-15" aria-controls="source-page" aria-label="差分の検査結果を確認するの出典、移行計画の15行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">15 行</span></a></div>
+        <div class="work-source"><a class="src" data-line="15" href="record.html#line-15" aria-controls="source-page" aria-label="差分検査票の出典、移行計画の15行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">15 行</span></a></div>
+        <button type="button" class="button detail-toggle" aria-label="差分検査票の詳細" aria-controls="detail-15" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="work-detail" id="detail-15" hidden>
+        <dl>
+          <div><dt>作業名</dt><dd>投入前後の差分を検査</dd></div>
+          <div><dt>作業内容</dt><dd>旧環境と検証環境の件数・集計値を比較し、許容外の差分と確認結果を記録する。</dd></div>
+          <div><dt>成果物</dt><dd>差分検査票</dd></div>
+        </dl>
       </div>
     </li>
   </ul>
   </li>
   <li>
-    <div class="work-row work-row--branch">
-      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="false" aria-controls="branch-3" aria-label="本番切替の子作業"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">3</span><span>本番切替</span></div>
+    <div class="work-row work-row--branch" id="work-16">
+      <div class="work-name"><button type="button" class="branch-toggle" aria-expanded="false" aria-controls="branch-3" aria-label="本番切替報告書の内訳"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button><span class="work-id">3</span><span>本番切替報告書</span></div>
       <div class="work-owner"><span class="field-label">担当</span>運用班</div>
       <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-26">2026-12-26</time></div>
-      <div class="work-source"><a class="src" data-line="16" href="record.html#line-16" aria-controls="source-page" aria-label="本番切替の出典、移行計画の16行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">16 行</span></a></div>
+      <div class="work-source"><a class="src" data-line="16" href="record.html#line-16" aria-controls="source-page" aria-label="本番切替報告書の出典、移行計画の16行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">16 行</span></a></div>
+      <button type="button" class="button detail-toggle" aria-label="本番切替報告書の詳細" aria-controls="detail-16" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div class="work-detail" id="detail-16" hidden>
+      <dl>
+        <div><dt>作業名</dt><dd>本番切替後の確認結果をまとめる</dd></div>
+        <div><dt>作業内容</dt><dd>本番切替後の確認結果をまとめる。</dd></div>
+        <div><dt>成果物</dt><dd>本番切替報告書</dd></div>
+      </dl>
     </div>
     <ul role="list" id="branch-3" hidden>
     <li>
-      <div class="work-row">
-        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">3.1</span><span>切替後の初回集計を確認する</span></div>
+      <div class="work-row" id="work-17">
+        <div class="work-name"><span class="leaf-marker" aria-hidden="true"></span><span class="work-id">3.1</span><span>初回集計確認票</span></div>
         <div class="work-owner"><span class="field-label">担当</span>森</div>
         <div class="work-due"><span class="field-label">期限</span><time datetime="2026-12-26">2026-12-26</time></div>
-        <div class="work-source"><a class="src" data-line="17" href="record.html#line-17" aria-controls="source-page" aria-label="切替後の初回集計を確認するの出典、移行計画の17行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">17 行</span></a></div>
+        <div class="work-source"><a class="src" data-line="17" href="record.html#line-17" aria-controls="source-page" aria-label="初回集計確認票の出典、移行計画の17行"><svg class="icon" aria-hidden="true"><use href="#i-source"/></svg><span>移行計画</span><span class="src__loc">17 行</span></a></div>
+        <button type="button" class="button detail-toggle" aria-label="初回集計確認票の詳細" aria-controls="detail-17" aria-expanded="false">詳細<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="work-detail" id="detail-17" hidden>
+        <dl>
+          <div><dt>作業名</dt><dd>切替後の初回集計を照合</dd></div>
+          <div><dt>作業内容</dt><dd>初回の集計を旧システムの最終集計と比較し、差分と確認結果を記録する。</dd></div>
+          <div><dt>成果物</dt><dd>初回集計確認票</dd></div>
+        </dl>
       </div>
     </li>
   </ul>
   </li>
 </ul>
     </section>
+
   </main>
 </div>
 <aside id="source-page" class="source-page" aria-labelledby="source-title" hidden>
@@ -150,16 +310,19 @@
   </header>
   <p class="source-page__cites" id="source-cite"></p>
   <ol class="record-lines" id="source-lines" aria-label="引用箇所と前後の行">
-    <li id="line-8" value="8" tabindex="-1"><span class="line-no" aria-hidden="true">08</span><span>1　移行準備。担当は移行班、期限は 2026-12-18。</span></li>
-<li id="line-9" value="9" tabindex="-1"><span class="line-no" aria-hidden="true">09</span><span>1.1　移行対象データの棚卸し。担当は青木、期限は 2026-12-15。</span></li>
-<li id="line-10" value="10" tabindex="-1"><span class="line-no" aria-hidden="true">10</span><span>1.1.1　部門ごとの旧システムの台帳を照合する。担当は青木、期限は 2026-12-12。</span></li>
-<li id="line-11" value="11" tabindex="-1"><span class="line-no" aria-hidden="true">11</span><span>1.1.2　移行データの文字コードを確認する。担当は佐藤、期限は 2026-12-15。</span></li>
-<li id="line-12" value="12" tabindex="-1"><span class="line-no" aria-hidden="true">12</span><span>1.2　切替手順を作成する。担当は森、期限は 2026-12-18。</span></li>
-<li id="line-13" value="13" tabindex="-1"><span class="line-no" aria-hidden="true">13</span><span>2　移行リハーサル。担当は検証班、期限は 2026-12-22。</span></li>
-<li id="line-14" value="14" tabindex="-1"><span class="line-no" aria-hidden="true">14</span><span>2.1　テスト環境へデータを投入する。担当は小川、期限は 2026-12-21。</span></li>
-<li id="line-15" value="15" tabindex="-1"><span class="line-no" aria-hidden="true">15</span><span>2.2　差分の検査結果を確認する。</span></li>
-<li id="line-16" value="16" tabindex="-1"><span class="line-no" aria-hidden="true">16</span><span>3　本番切替。担当は運用班、期限は 2026-12-26。</span></li>
-<li id="line-17" value="17" tabindex="-1"><span class="line-no" aria-hidden="true">17</span><span>3.1　切替後の初回集計を確認する。担当は森、期限は 2026-12-26。</span></li>
+    <li id="line-8" value="8" tabindex="-1"><span class="line-no" aria-hidden="true">08</span><span>1　移行準備資料。棚卸しと切替手順をまとめ、リハーサルに使う資料をそろえる。担当は移行班、期限は 2026-12-18。予定期間は 2026-12-10 から 2026-12-18 まで。</span></li>
+<li id="line-9" value="9" tabindex="-1"><span class="line-no" aria-hidden="true">09</span><span>1.1　移行データ台帳。移行対象と文字コードを部門別に記録する。担当は青木、期限は 2026-12-15。予定期間は 2026-12-10 から 2026-12-15 まで。</span></li>
+<li id="line-10" value="10" tabindex="-1"><span class="line-no" aria-hidden="true">10</span><span>1.1.1　部門別データ一覧。旧システムの台帳を照合。各部門の台帳と旧システムのテーブル一覧を突き合わせ、対象テーブル・管理部門・対象外の理由を記録する。担当は青木、期限は 2026-12-12。予定期間は 2026-12-10 から 2026-12-12 まで。</span></li>
+<li id="line-11" value="11" tabindex="-1"><span class="line-no" aria-hidden="true">11</span><span>1.1.2　文字コード調査票。移行データの文字コードを確認。移行対象のファイルからサンプルを採り、文字コードと変換時に確認する文字を記録する。1.1.1 の作業完了後に着手する。担当は佐藤、期限は 2026-12-15。予定期間は 2026-12-13 から 2026-12-15 まで。</span></li>
+<li id="line-12" value="12" tabindex="-1"><span class="line-no" aria-hidden="true">12</span><span>1.2　切替手順書。切替と切り戻しの手順を作成。停止、データ投入、検証、再開の手順を記し、切り戻しの判断条件と担当者を明記する。担当は森、期限は 2026-12-18。予定期間は 2026-12-14 から 2026-12-18 まで。</span></li>
+<li id="line-13" value="13" tabindex="-1"><span class="line-no" aria-hidden="true">13</span><span>2　リハーサル報告書。投入結果と差分検査の結果をまとめ、本番切替の判断に使う。担当は検証班、期限は 2026-12-22。予定期間は 2026-12-19 から 2026-12-22 まで。</span></li>
+<li id="line-14" value="14" tabindex="-1"><span class="line-no" aria-hidden="true">14</span><span>2.1　テスト投入記録。テスト環境へデータを投入。手順書に沿って検証環境へ投入し、対象ごとの件数・所要時間・エラーを記録する。1.2 の作業完了後に着手する。担当は小川、期限は 2026-12-21。予定期間は 2026-12-19 から 2026-12-21 まで。</span></li>
+<li id="line-15" value="15" tabindex="-1"><span class="line-no" aria-hidden="true">15</span><span>2.2　差分検査票。投入前後の差分を検査。旧環境と検証環境の件数・集計値を比較し、許容外の差分と確認結果を記録する。2.1 の作業完了後に着手する。予定期間は 2026-12-22 から 2026-12-22 まで。</span></li>
+<li id="line-16" value="16" tabindex="-1"><span class="line-no" aria-hidden="true">16</span><span>3　本番切替報告書。本番切替後の確認結果をまとめる。担当は運用班、期限は 2026-12-26。予定期間は 2026-12-24 から 2026-12-26 まで。</span></li>
+<li id="line-17" value="17" tabindex="-1"><span class="line-no" aria-hidden="true">17</span><span>3.1　初回集計確認票。切替後の初回集計を照合。初回の集計を旧システムの最終集計と比較し、差分と確認結果を記録する。2.2 の作業完了後に着手する。担当は森、期限は 2026-12-26。予定期間は 2026-12-25 から 2026-12-26 まで。</span></li>
+    <li id="line-18" value="18" tabindex="-1"><span class="line-no" aria-hidden="true">18</span><span>2026-12-18：移行準備完了。</span></li>
+    <li id="line-19" value="19" tabindex="-1"><span class="line-no" aria-hidden="true">19</span><span>2026-12-22：切替可否判定。</span></li>
+    <li id="line-20" value="20" tabindex="-1"><span class="line-no" aria-hidden="true">20</span><span>2026-12-24：本番切替。</span></li>
   </ol>
   <footer class="source-page__foot"><a id="full-record" href="record.html">全文を開く →</a></footer>
 </aside>
