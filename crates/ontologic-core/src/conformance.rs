@@ -2552,6 +2552,30 @@ async fn type_split_moves_rows_and_preserves_versions<B: Backend>(c: &Ctx<B>) {
         2
     );
 
+    let type_iri = "<urn:ontologic:export#typeIri>";
+    let part_predicate = "<urn:ontologic:export#part>";
+    let lineage: Vec<_> = history
+        .lines()
+        .filter_map(|line| {
+            let mut terms = line.split_whitespace();
+            Some((terms.next()?, terms.next()?, terms.next()?))
+        })
+        .collect();
+    let original = format!("<{}>", ty.as_str());
+    let split = lineage
+        .iter()
+        .find(|(_, predicate, object)| *predicate == type_iri && *object == original)
+        .map(|(subject, _, _)| *subject)
+        .unwrap_or_else(|| panic!("元の型の IRI が分解の履歴に無い"));
+    for part in [&a, &b] {
+        let part_iri = format!("<{}>", part.as_str());
+        assert!(lineage.iter().any(|(subject, predicate, object)| {
+            *subject == split
+                && *predicate == part_predicate
+                && lineage.contains(&(*object, type_iri, part_iri.as_str()))
+        }));
+    }
+
     let retired = Error::SplitType {
         ty: ty.clone(),
         parts: vec![a, b],
@@ -2756,6 +2780,8 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
     assert_eq!(amust(c.store.version()).await, before);
     assert!(amust(c.store.type_splits(None)).await.is_empty());
 
+    assert_eq!(amust(c.store.proposal(id)).await.state, ProposalState::Open);
+
     let conflict = amust(c.store.open_conflict(NewConflict {
         target: ConflictTarget::Type(ty.clone()),
         kind: ConflictKind::Other("定義を確認中".into()),
@@ -2891,21 +2917,16 @@ async fn type_split_can_keep_original<B: Backend>(c: &Ctx<B>) {
         basis: src.clone(),
     }])
     .await;
-    let spec = type_split_spec(
-        &ty,
-        [
-            (&ty, &[&definition]),
-            (&iri("urn:test:other-class"), &[&typing]),
-        ],
-    );
+    let other = iri("urn:test:other-class");
+    let spec = type_split_spec(&ty, [(&ty, &[&definition]), (&other, &[&typing])]);
     let new_typing = iri_fact(&src, &iri("urn:test:second-example"), TYPE, &ty);
     c.propose_confirm(vec![
         Candidate::SplitType(spec),
-        Candidate::AddFact(new_typing),
+        Candidate::AddFact(new_typing.clone()),
     ])
     .await;
     let later_typing = iri_fact(&src, &iri("urn:test:third-example"), TYPE, &ty);
-    c.propose_confirm(vec![Candidate::AddFact(later_typing)])
+    c.propose_confirm(vec![Candidate::AddFact(later_typing.clone())])
         .await;
     let rows = amust(c.store.facts(
         &FactQuery {
@@ -2918,4 +2939,21 @@ async fn type_split_can_keep_original<B: Backend>(c: &Ctx<B>) {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].fact, definition);
     assert_eq!(rows[0].introduced, VersionNo(1));
+
+    let moved_typing = iri_fact(&src, typing.subject(), TYPE, &other);
+    let rows = amust(c.store.facts(
+        &FactQuery {
+            subject: None,
+            predicate: Some(iri(TYPE)),
+        },
+        None,
+    ))
+    .await;
+    assert_eq!(rows.len(), 4);
+    for (fact, version) in [(new_typing, 3), (moved_typing, 3), (later_typing, 4)] {
+        assert!(
+            rows.iter()
+                .any(|row| row.fact == fact && row.introduced == VersionNo(version))
+        );
+    }
 }
