@@ -10,7 +10,7 @@ use std::future::Future;
 
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, FactKey, IndividualId, Iri, LinkId,
-    Location, ProposalId, RecordId, Source, SplitSpec, VersionNo,
+    Location, ProposalId, RecordId, Source, SplitSpec, TypeSplitSpec, VersionNo,
 };
 
 /// 生の出典。`Store` が記録の登録を確かめてから `Source` にする。
@@ -73,6 +73,7 @@ pub enum ChangeKind {
     IdentityClaim,
     IdentityRevoke,
     Split,
+    SplitType,
 }
 
 /// 確定の履歴 1 件。追記のみ。どの種別の変更でも提案者と承認者を残す（#44）。
@@ -127,6 +128,8 @@ pub enum BackendError {
     SplitIncomplete(Vec<FactKey>),
     /// 分解の部分の個体が、すでに事実か接続を持ったことがある（契約 10。黙った統合の禁止）。
     PartExists(IndividualId),
+    TypePartExists(Iri),
+    InvalidTypeSplit,
     /// 候補の出典の記録が、このバックエンドに登録されていない（規範の核 第 3 項）。
     UnknownRecord(RecordId),
     /// 保存先の失敗。
@@ -153,6 +156,11 @@ impl fmt::Display for BackendError {
                     keys.len()
                 )
             }
+            Self::TypePartExists(i) => write!(f, "分解の部分の IRI は使用済み: {i:?}"),
+            Self::InvalidTypeSplit => write!(
+                f,
+                "分解対象は有効な事実で確認できるクラスでなければならない"
+            ),
             Self::PartExists(i) => write!(
                 f,
                 "分解の部分 {} はすでに事実か接続を持っています",
@@ -333,6 +341,7 @@ pub struct ChangeSet {
     /// 分解の系譜。事実の取り下げと足し直しは `retract_facts`・`add_facts` に展開済みで、ここは記録と、
     /// 「元の個体に付く有効な行が残らない」「部分が新しい個体」の確かめ（契約 10）に使う。
     pub splits: Vec<SplitSpec>,
+    pub type_splits: Vec<TypeSplitSpec>,
     /// 提案に結び付いた衝突を同じ単位で閉じる指示。
     pub resolve_conflicts: Vec<(ConflictId, ResolutionRecord)>,
     /// 前提: これらの対象に開いた衝突が無い（破れていれば `OpenConflict`）。
@@ -348,6 +357,20 @@ pub struct RawSplitRecord {
     pub individual: IndividualId,
     /// 部分と、そこへ移した（残した）事実の数。
     pub parts: Vec<(IndividualId, usize)>,
+    pub basis: RawBasis,
+    pub proposed_by: ActorId,
+    pub decided_by: ActorId,
+    pub at: u64,
+}
+
+/// 確定層に保存した型の分解の系譜。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawTypeSplitRecord {
+    pub id: u64,
+    pub version: VersionNo,
+    pub change: ChangeId,
+    pub ty: Iri,
+    pub parts: Vec<(Iri, usize)>,
     pub basis: RawBasis,
     pub proposed_by: ActorId,
     pub decided_by: ActorId,
@@ -467,6 +490,11 @@ pub trait Backend: Send + Sync {
         &self,
         since: Option<VersionNo>,
     ) -> impl Future<Output = Result<Vec<RawSplitRecord>, BackendError>> + Send;
+    /// 型の分解の記録。`since` より後の版を返す。
+    fn type_splits(
+        &self,
+        since: Option<VersionNo>,
+    ) -> impl Future<Output = Result<Vec<RawTypeSplitRecord>, BackendError>> + Send;
     /// この個体が、取り下げ済みを含めて事実の主語・目的語、または接続の端になったことがあるか（`PartExists` の確かめ）。
     fn individual_seen(
         &self,
@@ -653,6 +681,13 @@ mod tests {
         async fn changes(&self, _: Option<VersionNo>) -> Result<Vec<Change>, BackendError> {
             Ok(vec![])
         }
+        async fn type_splits(
+            &self,
+            _: Option<VersionNo>,
+        ) -> Result<Vec<RawTypeSplitRecord>, BackendError> {
+            Ok(Vec::new())
+        }
+
         async fn splits(&self, _: Option<VersionNo>) -> Result<Vec<RawSplitRecord>, BackendError> {
             Ok(vec![])
         }
@@ -736,6 +771,7 @@ mod tests {
             claims: vec![],
             revokes: vec![],
             splits: vec![],
+            type_splits: vec![],
             resolve_conflicts: vec![],
             guards: vec![],
         };

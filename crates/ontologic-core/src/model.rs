@@ -440,6 +440,21 @@ pub struct SplitSpec {
     pub basis: Basis,
 }
 
+/// 型の分解の部分と、そこへ割り当てる有効な事実。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeSplitPart {
+    pub id: Iri,
+    pub facts: Vec<FactKey>,
+}
+
+/// 出典ごとの振り分けで型を分解する提案。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeSplitSpec {
+    pub ty: Iri,
+    pub parts: Vec<TypeSplitPart>,
+    pub basis: Basis,
+}
+
 /// 提案の中の 1 件の変更。確定層に入る変更はすべてこれを通る（§4.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Candidate {
@@ -461,6 +476,7 @@ pub enum Candidate {
     },
     /// 個体の分解。事実は取り下げて振り分け先に足す。過去の版は書き換えない（#21）。
     Split(SplitSpec),
+    SplitType(TypeSplitSpec),
 }
 
 #[cfg(test)]

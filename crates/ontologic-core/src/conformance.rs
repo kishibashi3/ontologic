@@ -872,6 +872,7 @@ async fn apply_contracts<B: Backend>(c: &Ctx<B>) {
         claims: vec![],
         revokes: vec![],
         splits: vec![],
+        type_splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
@@ -1030,6 +1031,7 @@ async fn apply_rejects_unregistered_source<B: Backend + 'static>(make: &(impl Fn
         claims: vec![],
         revokes: vec![],
         splits: vec![],
+        type_splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
@@ -2120,6 +2122,7 @@ async fn split_is_atomic_at_apply<B: Backend>(c: &Ctx<B>) {
         claims: vec![],
         revokes: vec![],
         splits: vec![spec.clone()],
+        type_splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };

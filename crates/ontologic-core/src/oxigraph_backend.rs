@@ -23,12 +23,14 @@ use crate::backend::{
     AppliedChange, Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictKind,
     ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewRecord,
     Proposal, ProposalDecision, ProposalState, RawBasis, RawIdentityLink, RawSource,
-    RawSplitRecord, RawStoredFact, RawTerm, Record, RecordOrigin, ResolutionRecord,
+    RawSplitRecord, RawStoredFact, RawTerm, RawTypeSplitRecord, Record, RecordOrigin,
+    ResolutionRecord,
 };
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
-    Location, Namespace, ProposalId, RecordId, Source, Term, VersionNo, pct,
+    Location, Namespace, ProposalId, RecordId, Source, Term, TypeSplitSpec, VersionNo, pct,
 };
+use crate::store::{class_evidence, involves};
 use crate::wire;
 
 const NS: &str = "urn:ontologic:";
@@ -196,6 +198,7 @@ fn kinds_str(k: &[ChangeKind]) -> String {
             ChangeKind::IdentityClaim => "claim",
             ChangeKind::IdentityRevoke => "revoke",
             ChangeKind::Split => "split",
+            ChangeKind::SplitType => "split_type",
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -209,6 +212,7 @@ fn parse_kinds(s: &str) -> Vec<ChangeKind> {
             "claim" => Some(ChangeKind::IdentityClaim),
             "revoke" => Some(ChangeKind::IdentityRevoke),
             "split" => Some(ChangeKind::Split),
+            "split_type" => Some(ChangeKind::SplitType),
             _ => None,
         })
         .collect()
@@ -716,6 +720,7 @@ impl OxigraphBackend {
                     .map(|l| &l.basis)
                     .chain(cs.revokes.iter().map(|r| &r.basis))
                     .chain(cs.splits.iter().map(|s| &s.basis))
+                    .chain(cs.type_splits.iter().map(|s| &s.basis))
                     .filter_map(|b| match b {
                         Basis::Source(s) => Some(s),
                         Basis::Statement(_) => None,
@@ -901,6 +906,32 @@ impl OxigraphBackend {
                     .map(|p| format!("{}={}", ind_str(&p.id), p.facts.len()))
                     .collect::<Vec<_>>()
                     .join(","),
+            );
+            Self::set_fresh(&mut b, &sn, "basis", wire::encode_basis(&sp.basis)?);
+            Self::set_fresh(&mut b, &sn, "proposed_by", cs.proposed_by.as_str());
+            Self::set_fresh(&mut b, &sn, "decided_by", cs.decided_by.as_str());
+            Self::set_fresh(&mut b, &sn, "at", cs.at.to_string());
+        }
+
+        for sp in &cs.type_splits {
+            self.validate_type_split_now(sp, &cs)?;
+            split_seq += 1;
+            let sn = node("type_split", &split_seq.to_string());
+            Self::declare(&mut b, &sn, "TypeSplit");
+            Self::set_fresh(&mut b, &sn, "ty", sp.ty.as_str());
+            Self::set_fresh(&mut b, &sn, "version", new_version.to_string());
+            Self::set_fresh(&mut b, &sn, "change", change_no.to_string());
+            Self::set_fresh(
+                &mut b,
+                &sn,
+                "parts",
+                serde_json::to_string(
+                    &sp.parts
+                        .iter()
+                        .map(|p| (p.id.as_str(), p.facts.len()))
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(st)?,
             );
             Self::set_fresh(&mut b, &sn, "basis", wire::encode_basis(&sp.basis)?);
             Self::set_fresh(&mut b, &sn, "proposed_by", cs.proposed_by.as_str());
@@ -1270,6 +1301,108 @@ impl OxigraphBackend {
         Ok(out)
     }
 
+    fn rows_involving(&self, iri: &Iri) -> BResult<Vec<RawStoredFact>> {
+        let mut nodes = self.nodes_with("s", iri.as_str())?;
+        nodes.extend(self.nodes_with("ov", iri.as_str())?);
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        nodes.dedup();
+        let mut rows = Vec::new();
+        for node in nodes {
+            let row = self.row(&node)?;
+            if &row.subject == iri || matches!(&row.object, RawTerm::Iri(i) if i == iri) {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    fn validate_type_split_now(&self, sp: &TypeSplitSpec, cs: &ChangeSet) -> BResult<()> {
+        let rows = self.rows_involving(&sp.ty)?;
+        let active: Vec<_> = rows.iter().filter(|row| row.retracted.is_none()).collect();
+        if !active.iter().any(|row| class_evidence(row, &sp.ty)) {
+            return Err(BackendError::InvalidTypeSplit);
+        }
+        for node in self.nodes_with("p", sp.ty.as_str())? {
+            if self.row(&node)?.retracted.is_none() {
+                return Err(BackendError::InvalidTypeSplit);
+            }
+        }
+        for part in sp.parts.iter().filter(|p| p.id != sp.ty) {
+            if !self.nodes_with("p", part.id.as_str())?.is_empty()
+                || !self.rows_involving(&part.id)?.is_empty()
+            {
+                return Err(BackendError::TypePartExists(part.id.clone()));
+            }
+        }
+        let mut assigned: HashMap<_, _> = sp
+            .parts
+            .iter()
+            .flat_map(|part| part.facts.iter().cloned().map(|key| (key, &part.id)))
+            .collect();
+        let retracted: HashSet<_> = cs.retract_facts.iter().map(|r| &r.key).collect();
+        let mut missing = Vec::new();
+        for row in active {
+            let key = fact_of(row)?.key();
+            match assigned.remove(&key) {
+                Some(part) if retracted.contains(&key) == (part != &sp.ty) => {}
+                _ => missing.push(key),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(BackendError::SplitIncomplete(missing));
+        }
+        if !assigned.is_empty() {
+            return Err(BackendError::NotFound("分解に割り当てた有効な事実".into()));
+        }
+        let retains_original = sp.parts.iter().any(|p| p.id == sp.ty);
+        if cs.add_facts.iter().any(|f| f.predicate() == &sp.ty) {
+            return Err(BackendError::InvalidTypeSplit);
+        }
+        let unassigned: Vec<_> = cs
+            .add_facts
+            .iter()
+            .filter(|f| !retains_original && involves(f, &sp.ty))
+            .map(Fact::key)
+            .collect();
+        if !unassigned.is_empty() {
+            return Err(BackendError::SplitIncomplete(unassigned));
+        }
+        Ok(())
+    }
+
+    fn type_splits_now(&self, since: Option<VersionNo>) -> BResult<Vec<RawTypeSplitRecord>> {
+        let mut out = Vec::new();
+        for n in self.nodes_of("TypeSplit")? {
+            let p = self.props(&n)?;
+            let field = |k: &str| -> BResult<&String> {
+                p.get(k)
+                    .ok_or_else(|| BackendError::Storage(format!("分解の記録に {k} が無い")))
+            };
+            let version = VersionNo(num(field("version")?)?);
+            if since.is_some_and(|s| version <= s) {
+                continue;
+            }
+            let parts = serde_json::from_str::<Vec<(String, usize)>>(field("parts")?)
+                .map_err(st)?
+                .into_iter()
+                .map(|(iri, count)| Ok((Iri::new(iri).map_err(st)?, count)))
+                .collect::<BResult<_>>()?;
+            let actor = |s: &String| ActorId::new(s.clone()).map_err(st);
+            out.push(RawTypeSplitRecord {
+                id: tail_num(n.as_str()),
+                version,
+                change: ChangeId(num(field("change")?)?),
+                ty: Iri::new(field("ty")?.clone()).map_err(st)?,
+                parts,
+                basis: wire::decode_raw_basis(field("basis")?)?,
+                proposed_by: actor(field("proposed_by")?)?,
+                decided_by: actor(field("decided_by")?)?,
+                at: num(field("at")?)?,
+            });
+        }
+        Ok(out)
+    }
+
     fn put_conflict_now(&self, c: &NewConflict) -> BResult<ConflictId> {
         let _g = self.lock()?;
         let id = self.counter("seq_conflict")? + 1;
@@ -1605,6 +1738,33 @@ impl OxigraphBackend {
                     add(g, &sn, ont("part")?, pn.into())?;
                 }
             }
+            for sp in self.type_splits_now(None)? {
+                let sn = named(&format!("{NS}e:type-split:{}", sp.id))?;
+                add(g, &sn, rdf::TYPE.into_owned(), ont("TypeSplit")?.into())?;
+                add(g, &sn, ont("typeIri")?, named(sp.ty.as_str())?.into())?;
+                add(g, &sn, ont("version")?, int(sp.version.0).into())?;
+                add(g, &sn, ont("change")?, int(sp.change.0).into())?;
+                add(
+                    g,
+                    &sn,
+                    ont("proposedBy")?,
+                    text(sp.proposed_by.as_str()).into(),
+                )?;
+                add(
+                    g,
+                    &sn,
+                    ont("decidedBy")?,
+                    text(sp.decided_by.as_str()).into(),
+                )?;
+                basis_of(g, &sn, Some(&sp.basis))?;
+                for (i, (part, moved)) in sp.parts.iter().enumerate() {
+                    let pn = named(&format!("{NS}e:type-split:{}/part:{i}", sp.id))?;
+                    add(g, &pn, rdf::TYPE.into_owned(), ont("TypeSplitPart")?.into())?;
+                    add(g, &pn, ont("typeIri")?, named(part.as_str())?.into())?;
+                    add(g, &pn, ont("moved")?, int(*moved as u64).into())?;
+                    add(g, &sn, ont("part")?, pn.into())?;
+                }
+            }
         }
 
         // 提案層。いまの状態の `Open` だけ。提案は版を持たないので、版を指定した書き出しと履歴には出さない。
@@ -1756,6 +1916,29 @@ impl OxigraphBackend {
                                 add(g, &cn, ont("part")?, pn.into())?;
                             }
                         }
+                        Candidate::SplitType(sp) => {
+                            add(
+                                g,
+                                &cn,
+                                rdf::TYPE.into_owned(),
+                                ont("ProposedTypeSplit")?.into(),
+                            )?;
+                            add(g, &cn, ont("typeIri")?, named(sp.ty.as_str())?.into())?;
+                            basis_of(g, &cn, Some(&raw_basis_of(&sp.basis)))?;
+                            for (i, part) in sp.parts.iter().enumerate() {
+                                let pn =
+                                    named(&format!("{NS}e:proposal:{}/c:{k}/part:{i}", p.id.0))?;
+                                add(
+                                    g,
+                                    &pn,
+                                    rdf::TYPE.into_owned(),
+                                    ont("ProposedTypeSplitPart")?.into(),
+                                )?;
+                                add(g, &pn, ont("typeIri")?, named(part.id.as_str())?.into())?;
+                                add(g, &pn, ont("moved")?, int(part.facts.len() as u64).into())?;
+                                add(g, &cn, ont("part")?, pn.into())?;
+                            }
+                        }
                         Candidate::RevokeIdentity { link, .. } => {
                             add(
                                 g,
@@ -1883,6 +2066,10 @@ impl Backend for OxigraphBackend {
 
     async fn changes(&self, since: Option<VersionNo>) -> BResult<Vec<Change>> {
         self.changes_now(since)
+    }
+
+    async fn type_splits(&self, since: Option<VersionNo>) -> BResult<Vec<RawTypeSplitRecord>> {
+        self.type_splits_now(since)
     }
 
     async fn splits(&self, since: Option<VersionNo>) -> BResult<Vec<RawSplitRecord>> {

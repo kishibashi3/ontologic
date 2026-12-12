@@ -188,6 +188,16 @@ fn item_json(id: u64, candidates: &[Candidate], basis: &[Basis]) -> Value {
                         .map(|key| source_key(key.fact().source())),
                 );
             }
+            Candidate::SplitType(split) => {
+                sources.extend(basis_source(&split.basis));
+                sources.extend(
+                    split
+                        .parts
+                        .iter()
+                        .flat_map(|part| &part.facts)
+                        .map(|key| source_key(key.fact().source())),
+                );
+            }
         }
     }
     json!({"id": id, "sources": source_json(sources)})

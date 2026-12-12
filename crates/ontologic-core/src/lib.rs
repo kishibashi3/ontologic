@@ -26,7 +26,7 @@ pub use type_check::{Side, TypeIssue, TypeReport, TypeVerdict};
 pub use verify::{Contradiction, FUNCTIONAL, SourceReport};
 pub use view::{
     IdentityLink, IdentityView, Resolution, SourceSelector, SplitPlan, SplitRecord, SplitRule,
-    StoredFact,
+    StoredFact, TypeRowCounts, TypeSplitPlan, TypeSplitRecord, TypeSplitRule,
 };
 
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。

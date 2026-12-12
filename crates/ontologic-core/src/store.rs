@@ -19,11 +19,11 @@ use crate::model::{
     Actor, ActorId, Approver, Basis, Candidate, ConflictId, Fact, IndividualId, Literal, Location,
     ProposalId, RecordId, Source, Term, VersionNo,
 };
-use crate::model::{LinkId, SplitPart, SplitSpec};
+use crate::model::{FactKey, Iri, LinkId, SplitPart, SplitSpec, TypeSplitPart, TypeSplitSpec};
 use crate::oxigraph_backend::OxigraphBackend;
 use crate::view::{
     IdentityLink, IdentityView, Resolution, SourceSelector, SplitPlan, SplitRecord, SplitRule,
-    StoredFact,
+    StoredFact, TypeRowCounts, TypeSplitPlan, TypeSplitRecord, TypeSplitRule,
 };
 
 /// 衝突の解決の方針。既定は常に `Defer`。
@@ -263,6 +263,7 @@ impl<B: Backend> Store<B> {
             // 検査と書き込みの間に別の確定が入れば `Stale` で検査からやり直す（原子性）
             let expected = self.backend.version().await?;
             self.check_split_rules(&p.candidates).await?;
+            self.check_type_split_additions(&p.candidates).await?;
             let pending: Vec<ConflictId> = self
                 .backend
                 .conflicts(ConflictStatus::Open)
@@ -401,6 +402,34 @@ impl<B: Backend> Store<B> {
         Ok(())
     }
 
+    async fn check_type_split_additions(&self, candidates: &[Candidate]) -> Result<(), Error> {
+        let adds: Vec<_> = candidates
+            .iter()
+            .flat_map(|c| match c {
+                Candidate::AddFact(f) => std::slice::from_ref(f),
+                Candidate::ChangeType(change) => change.add.as_slice(),
+                _ => &[],
+            })
+            .collect();
+        if adds.is_empty() {
+            return Ok(());
+        }
+        for c in candidates {
+            if let Candidate::SplitType(sp) = c {
+                if adds.iter().any(|f| f.predicate() == &sp.ty) {
+                    return Err(Error::InvalidInput(
+                        "分解対象の型は同じ提案で述語に使えない".into(),
+                    ));
+                }
+                check_retired_type(&sp.ty, sp.parts.iter().map(|p| &p.id), &adds)?;
+            }
+        }
+        for record in self.backend.type_splits(None).await? {
+            check_retired_type(&record.ty, record.parts.iter().map(|(id, _)| id), &adds)?;
+        }
+        Ok(())
+    }
+
     // ---- 分解 ----
 
     /// 分解の記録（誰が・いつ・何を何に割ったか）。`since` より後の版のものを版の順に返す。
@@ -414,6 +443,31 @@ impl<B: Backend> Store<B> {
                 version: r.version,
                 change: r.change,
                 individual: r.individual,
+                parts: r.parts,
+                basis: self.basis(r.basis).await?,
+                proposed_by: r.proposed_by,
+                decided_by: r.decided_by,
+                at: r.at,
+            });
+        }
+        out.sort_by_key(|r| r.version);
+        Ok(out)
+    }
+
+    /// 分解の記録（誰が・いつ・何を何に割ったか）。`since` より後の版のものを版の順に返す。
+    ///
+    /// # Errors
+    /// バックエンドの失敗、記録が未登録の根拠を読んだとき。
+    pub async fn type_splits(
+        &self,
+        since: Option<VersionNo>,
+    ) -> Result<Vec<TypeSplitRecord>, Error> {
+        let mut out = Vec::new();
+        for r in self.backend.type_splits(since).await? {
+            out.push(TypeSplitRecord {
+                version: r.version,
+                change: r.change,
+                ty: r.ty,
                 parts: r.parts,
                 basis: self.basis(r.basis).await?,
                 proposed_by: r.proposed_by,
@@ -460,13 +514,7 @@ impl<B: Backend> Store<B> {
             }
             let mut hits: Vec<IndividualId> = Vec::new();
             for r in &rules {
-                let hit = match &r.source {
-                    SourceSelector::Record(rec) => f.source().record() == rec,
-                    SourceSelector::Location(rec, l) => {
-                        f.source().record() == rec && f.source().location() == l
-                    }
-                };
-                if hit && !hits.contains(&r.part) {
+                if source_matches(&r.source, f.source()) && !hits.contains(&r.part) {
                     hits.push(r.part.clone());
                 }
             }
@@ -481,6 +529,65 @@ impl<B: Backend> Store<B> {
             }
         }
         plan.spec_parts = parts;
+        Ok(plan)
+    }
+
+    /// 型の分解案を出典で振り分け、移る行の件数を種類別に返す。
+    ///
+    /// # Errors
+    /// 対象が有効な事実で確認できるクラスでないとき、部分の IRI の形式が合わないとき、
+    /// またはバックエンドの失敗。
+    pub async fn plan_split_type(
+        &self,
+        ty: &Iri,
+        rules: Vec<TypeSplitRule>,
+    ) -> Result<TypeSplitPlan, Error> {
+        check_class_iri(ty)?;
+        let rows = self.backend.facts(&FactQuery::default(), None).await?;
+        if rows.iter().any(|row| &row.predicate == ty)
+            || !rows.iter().any(|row| class_evidence(row, ty))
+        {
+            return Err(BackendError::InvalidTypeSplit.into());
+        }
+        let mut plan = TypeSplitPlan {
+            spec_parts: Vec::new(),
+            unassigned: Vec::new(),
+            ambiguous: Vec::new(),
+            moved: TypeRowCounts::default(),
+        };
+        for rule in &rules {
+            check_type_part(ty, &rule.part)?;
+            if !plan.spec_parts.iter().any(|part| part.id == rule.part) {
+                plan.spec_parts.push(TypeSplitPart {
+                    id: rule.part.clone(),
+                    facts: Vec::new(),
+                });
+            }
+        }
+        let rows = rows
+            .into_iter()
+            .filter(|row| raw_involves(row, ty))
+            .collect();
+        for row in self.stored(rows).await? {
+            let mut hits = Vec::new();
+            for rule in &rules {
+                if source_matches(&rule.source, row.fact.source()) && !hits.contains(&rule.part) {
+                    hits.push(rule.part.clone());
+                }
+            }
+            match hits.as_slice() {
+                [] => plan.unassigned.push(row.key),
+                [id] => {
+                    if let Some(part) = plan.spec_parts.iter_mut().find(|part| &part.id == id) {
+                        part.facts.push(row.key);
+                    }
+                    if id != ty {
+                        plan.moved.count(ty, &row.fact);
+                    }
+                }
+                _ => plan.ambiguous.push((row.key, hits)),
+            }
+        }
         Ok(plan)
     }
 
@@ -810,7 +917,8 @@ fn validate_candidates(cs: &[Candidate]) -> Result<(), Error> {
         return Err(Error::EmptyProposal);
     }
     cs.iter().try_for_each(validate_candidate)?;
-    validate_splits_together(cs)
+    validate_splits_together(cs)?;
+    validate_type_splits_together(cs)
 }
 
 /// 同じ提案の中の分解どうしの検査。元の個体の重複、部分の重複、
@@ -868,6 +976,7 @@ fn validate_candidate(c: &Candidate) -> Result<(), Error> {
         }
         Candidate::RevokeIdentity { basis, .. } => check_basis(basis),
         Candidate::Split(sp) => validate_split(sp),
+        Candidate::SplitType(sp) => validate_type_split(sp),
     }
 }
 
@@ -919,6 +1028,7 @@ fn build_change_set(
         claims: Vec::new(),
         revokes: Vec::new(),
         splits: Vec::new(),
+        type_splits: Vec::new(),
         resolve_conflicts: Vec::new(),
         guards: Vec::new(),
     };
@@ -932,6 +1042,17 @@ fn build_change_set(
             Candidate::Split(sp) => {
                 kind(ChangeKind::Split, &mut cs.kinds);
                 expand_split(sp, &mut cs);
+            }
+            Candidate::SplitType(sp) => {
+                kind(ChangeKind::SplitType, &mut cs.kinds);
+                for part in &sp.parts {
+                    move_split_rows(&sp.ty, &part.id, &part.facts, &sp.basis, &mut cs);
+                }
+                cs.type_splits.push(sp.clone());
+                cs.guards.push(ConflictGuard {
+                    target: ConflictTarget::Type(sp.ty.clone()),
+                    kind: None,
+                });
             }
             Candidate::AddFact(f) => {
                 kind(ChangeKind::Facts, &mut cs.kinds);
@@ -991,36 +1112,8 @@ fn build_change_set(
 /// 主語と目的語の両方が元の個体の行も、同じ部分の IRI に置き換える（片方だけの置き換えはしない）。
 fn expand_split(sp: &SplitSpec, cs: &mut ChangeSet) {
     let x = sp.individual.iri();
-    for part in sp.parts.iter().filter(|p| p.id != sp.individual) {
-        let to = part.id.iri();
-        for key in &part.facts {
-            let f = key.fact();
-            let subject = if *f.subject() == x {
-                to.clone()
-            } else {
-                f.subject().clone()
-            };
-            let object = match f.object() {
-                Term::Iri(i) if *i == x => Term::Iri(to.clone()),
-                o => o.clone(),
-            };
-            // 取り下げの根拠は出典でなければならない。説明の根拠のときは、行自身の出典を置き、
-            // 本当の根拠は分解の記録（`SplitRecord.basis`）が持つ
-            let basis = match &sp.basis {
-                Basis::Source(s) => s.clone(),
-                Basis::Statement(_) => f.source().clone(),
-            };
-            cs.retract_facts.push(RetractFact {
-                key: key.clone(),
-                basis,
-            });
-            cs.add_facts.push(Fact::new(
-                subject,
-                f.predicate().clone(),
-                object,
-                f.source().clone(),
-            ));
-        }
+    for part in &sp.parts {
+        move_split_rows(&x, &part.id.iri(), &part.facts, &sp.basis, cs);
     }
     cs.splits.push(sp.clone());
     // 元の個体に開いた衝突があれば、種別を問わず止める
@@ -1028,6 +1121,215 @@ fn expand_split(sp: &SplitSpec, cs: &mut ChangeSet) {
         target: ConflictTarget::Individual(sp.individual.clone()),
         kind: None,
     });
+}
+
+fn move_split_rows(from: &Iri, to: &Iri, facts: &[FactKey], basis: &Basis, cs: &mut ChangeSet) {
+    if from == to {
+        return;
+    }
+    for key in facts {
+        let f = key.fact();
+        let subject = if f.subject() == from {
+            to.clone()
+        } else {
+            f.subject().clone()
+        };
+        let object = match f.object() {
+            Term::Iri(i) if i == from => Term::Iri(to.clone()),
+            o => o.clone(),
+        };
+        // 取り下げの根拠は出典でなければならない。説明の根拠のときは、行自身の出典を置き、
+        // 分解の根拠そのものは系譜に残す
+        let basis = match basis {
+            Basis::Source(s) => s.clone(),
+            Basis::Statement(_) => f.source().clone(),
+        };
+        cs.retract_facts.push(RetractFact {
+            key: key.clone(),
+            basis,
+        });
+        cs.add_facts.push(Fact::new(
+            subject,
+            f.predicate().clone(),
+            object,
+            f.source().clone(),
+        ));
+    }
+}
+
+fn source_matches(selector: &SourceSelector, source: &Source) -> bool {
+    match selector {
+        SourceSelector::Record(rec) => source.record() == rec,
+        SourceSelector::Location(rec, loc) => source.record() == rec && source.location() == loc,
+    }
+}
+
+pub(crate) fn involves(fact: &Fact, iri: &Iri) -> bool {
+    fact.subject() == iri || matches!(fact.object(), Term::Iri(i) if i == iri)
+}
+
+fn raw_involves(row: &RawStoredFact, iri: &Iri) -> bool {
+    &row.subject == iri || matches!(&row.object, RawTerm::Iri(i) if i == iri)
+}
+
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const SUBCLASS: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+const DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
+const RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
+const TYPE_PREFIX: &str = "urn:ontologic:type:";
+
+pub(crate) fn class_evidence(row: &RawStoredFact, ty: &Iri) -> bool {
+    let predicate = row.predicate.as_str();
+    let object = match &row.object {
+        RawTerm::Iri(i) => Some(i),
+        _ => None,
+    };
+    (object == Some(ty) && matches!(predicate, RDF_TYPE | SUBCLASS | DOMAIN | RANGE))
+        || (&row.subject == ty
+            && (ty
+                .as_str()
+                .strip_prefix(TYPE_PREFIX)
+                .is_some_and(|id| !id.trim().is_empty())
+                || (predicate == SUBCLASS && object.is_some())
+                || (predicate == RDF_TYPE
+                    && object.is_some_and(|i| {
+                        matches!(
+                            i.as_str(),
+                            "http://www.w3.org/2000/01/rdf-schema#Class"
+                                | "http://www.w3.org/2002/07/owl#Class"
+                        )
+                    }))))
+}
+
+impl TypeRowCounts {
+    fn count(&mut self, ty: &Iri, fact: &Fact) {
+        let count = match (fact.predicate().as_str(), fact.object()) {
+            (RDF_TYPE, Term::Iri(i)) if i == ty && fact.subject() != ty => &mut self.typings,
+            (SUBCLASS, Term::Iri(i)) if i == ty && fact.subject() != ty => &mut self.subclasses,
+            (DOMAIN, Term::Iri(i)) if i == ty && fact.subject() != ty => &mut self.domains,
+            (RANGE, Term::Iri(i)) if i == ty && fact.subject() != ty => &mut self.ranges,
+            _ if fact.subject() == ty => &mut self.definitions,
+            _ => &mut self.other,
+        };
+        *count += 1;
+    }
+}
+
+fn check_class_iri(iri: &Iri) -> Result<(), Error> {
+    let excluded = [
+        "urn:ontologic:ind:",
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "http://www.w3.org/2000/01/rdf-schema#",
+        "http://www.w3.org/2002/07/owl#",
+        "http://www.w3.org/2001/XMLSchema#",
+    ];
+    if excluded
+        .iter()
+        .any(|prefix| iri.as_str().starts_with(prefix))
+    {
+        return Err(BackendError::InvalidTypeSplit.into());
+    }
+    Ok(())
+}
+
+fn check_type_part(ty: &Iri, part: &Iri) -> Result<(), Error> {
+    check_class_iri(part)?;
+    if ty.as_str().starts_with(TYPE_PREFIX)
+        && !part
+            .as_str()
+            .strip_prefix(TYPE_PREFIX)
+            .is_some_and(|id| !id.trim().is_empty())
+    {
+        return Err(Error::InvalidInput(
+            "分解の部分も TypeId 形式の IRI が必要".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_retired_type<'a>(
+    ty: &Iri,
+    parts: impl Iterator<Item = &'a Iri>,
+    adds: &[&Fact],
+) -> Result<(), Error> {
+    if adds.iter().any(|f| involves(f, ty)) {
+        let parts: Vec<Iri> = parts.cloned().collect();
+        if !parts.contains(ty) {
+            return Err(Error::SplitType {
+                ty: ty.clone(),
+                parts,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_type_split(sp: &TypeSplitSpec) -> Result<(), Error> {
+    check_basis(&sp.basis)?;
+    check_class_iri(&sp.ty)?;
+    let mut parts = HashSet::new();
+    if sp.parts.len() < 2 {
+        return Err(Error::InvalidInput(
+            "型の分解には 2 つ以上の部分が必要".into(),
+        ));
+    }
+    for part in &sp.parts {
+        check_type_part(&sp.ty, &part.id)?;
+        if !parts.insert(&part.id) || part.facts.is_empty() {
+            return Err(Error::InvalidInput(
+                "型の分解の部分は重複できず、事実の割り当てが必要".into(),
+            ));
+        }
+        if part.facts.iter().any(|key| !involves(key.fact(), &sp.ty)) {
+            return Err(Error::InvalidInput("分解対象の型に付いていない事実".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_type_splits_together(candidates: &[Candidate]) -> Result<(), Error> {
+    let mut targets = HashSet::new();
+    let mut parts = HashSet::new();
+    let mut keys = HashSet::new();
+    for candidate in candidates {
+        let Candidate::SplitType(sp) = candidate else {
+            continue;
+        };
+        if !targets.insert(&sp.ty) || sp.parts.iter().any(|part| !parts.insert(&part.id)) {
+            return Err(Error::InvalidInput(
+                "同じ提案の型の分解で対象または部分が重複している".into(),
+            ));
+        }
+        for key in sp.parts.iter().flat_map(|part| &part.facts) {
+            if !keys.insert(key) {
+                return Err(Error::InvalidInput(
+                    "同じ事実が型の分解で重複している".into(),
+                ));
+            }
+        }
+    }
+    for candidate in candidates {
+        let overlaps = match candidate {
+            Candidate::SplitType(sp) => sp
+                .parts
+                .iter()
+                .any(|part| part.id != sp.ty && targets.contains(&part.id)),
+            Candidate::Split(sp) => sp
+                .parts
+                .iter()
+                .flat_map(|part| &part.facts)
+                .any(|key| keys.contains(key)),
+            Candidate::Retract { key, .. } => keys.contains(key),
+            Candidate::ChangeType(change) => change.retract.iter().any(|key| keys.contains(key)),
+            _ => false,
+        };
+        if overlaps {
+            return Err(Error::InvalidInput(
+                "型の分解の部分または事実が別の変更と重複している".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

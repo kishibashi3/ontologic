@@ -218,6 +218,14 @@ impl Store {
 - 取り下げの根拠は出典でなければならない。分解の根拠が説明（`Basis::Statement`）のときは、移した行の取り下げ根拠に行自身の出典を置き、本当の根拠は `SplitRecord.basis` が持つ
 - 接続でつないだだけの個体は、接続を取り消せば済む。分解が要るのは、事実が混ざった個体に直接付いている場合に限る（構想書 §8）
 
+### 4.5 型の分解（#225）
+
+- `plan_split_type(&Iri, Vec<TypeSplitRule>)` は、型を主語・目的語に持つ有効な事実を、個体の分解と同じ出典の規則で振り分ける。移動先が決まった行の件数を種類別に返し、未割当・複数候補を示す。定義、型づけ、下位クラス、定義域・値域の宣言は行ごとに決める
+- 人が `TypeSplitSpec` を作り、`Candidate::SplitType` として提案する。部分は 2 つ以上で、それぞれに有効な行を割り当てる。移した行には同じ出典を付け、自己参照の両方の位置を同じ部分に置き換える。元の IRI を部分として残した行はそのまま保持する
+- 対象は有効な事実で確認できるクラスに限る。個体用 IRI と RDF・RDFS・OWL・XSD の語彙は対象と部分の両方から除く。対象が述語として使われているときも拒む。対象が `TypeId` 形式なら部分もその形式にする。履歴を含め、主語・述語・目的語の位置に現れた新規部分の IRI は `TypePartExists` で拒む
+- 未割当の有効な行があれば `SplitIncomplete`。同じ提案の分解が `FactKey` を共有するときは `InvalidInput`。対象への開いた衝突は `OpenConflict`。分解して残さない型への主語・目的語位置の追加には、`SplitType` で部分の IRI を返す。同じ提案に対象を述語にする追加がある場合も拒む
+- `ChangeKind::SplitType` を版に記録し、`type_splits()` と `export_history` から分解の系譜を読める。型の適合検査は指定版の確定事実で行う。分解前の版を指定すれば、その時点の定義と型づけで検算できる
+
 ## 5. 同一性（名寄せ）
 
 同一性の主張は**根拠つきの接続**で、個体を統合しない（根の `CLAUDE.md`「規範の核」第 4 項）。`owl:sameAs` に相当するものは作らない。
@@ -409,6 +417,7 @@ pub trait Backend: Send + Sync {
 8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalNotOpen` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い。**提案に結び付いた衝突（`pending_proposal`、§8）も同じ単位で動く**: `apply` は、その提案の確定と同時に結び付いた衝突を `Open → Resolved` にし、`close_proposal` は、提案の却下・取り下げと同時に結び付けを外し、**その `ProposalId` を衝突の `rejected_proposals` に追記する**（衝突は `Open` のまま。外すことと追記は同じ単位）。`attach_proposal` と `put_proposal_attached` も、`apply`・`close_proposal`・`resolve_conflict` と同じ排他の対象で、`Open` でなくなった提案や、すでに結び付いた衝突、`Open` でない衝突には書かない。**結び付いた衝突（`pending_proposal` が `Some`）を `resolve_conflict` で直接解くことはできない**: 何も書かず `ConflictState` を返す（先にその提案を `reject`・`withdraw` して結び付けを外させる）。これで、衝突が `Resolved` になったあとに結び付いた提案が `confirm` され、`apply` が閉じた衝突を閉じる指示を持つ、という形は起きない。`apply` は、衝突を `Resolved` にするとき `pending_proposal` を消し、承認者・提案者・根拠を `resolution` に残す。別の呼び出しで衝突を書き換えることはしない（確定の途中で提案が `Confirmed`・衝突が `Open` のまま、という半端な状態を作らない）
 9. `ChangeSet` の前提（対象の個体に開いた同一性の衝突が無いこと）を `apply` の中で確かめ、破れていれば何も書かず `OpenConflict` を返す。衝突の開始（`put_conflict`）は版を進めないが、この前提で `apply` と排他になる
 10. `ChangeSet.splits`（分解）があれば、同じ単位の中で、(a) 元の個体に付く有効な行（主語・目的語の位置、同じ書き込みで取り下げる行と残す行を除く）が残らないこと、(b) 部分の個体（元の個体を除く）が取り下げ済みを含めて事実・接続を持ったことがないこと、を確かめ、破れていれば何も書かず `SplitIncomplete` / `PartExists` を返す。取り下げ・足し直し・系譜の記録は 1 つの版で一緒に入る。`individual_seen`・`splits` で読める
+    `ChangeSet.type_splits` にも契約 10 を適用する。元の型の有効な行をすべて割り当て、移す行を取り下げ、元の IRI に残す行を維持する。新しい部分は履歴を含めて事実のどの位置でも未使用とする。クラスとしての根拠と、述語での使用がないことも、同じ書き込みの中で確かめる。
 
 ### 7.3 任意の能力
 
@@ -565,3 +574,5 @@ pub enum PolicyOutcome {
 | 版 | 日付 | 所有者 | 変更の要旨 | 根拠とした観測 |
 |---|---|---|---|---|
 | 草案 | — | kishibashi3 | 初版（merge まで草案） | issue #7、構想書 §5・§7・§8・§10、#4 の決定（Oxigraph）、`docs/backend-eval-result.md` |
+
+@ontologic-coder [bridge-codex2] (operator-supervised)
