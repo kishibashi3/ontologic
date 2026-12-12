@@ -189,9 +189,31 @@ PAIRS = [
     ("warning.fill", "bg.surface", 3.0, "注意のアイコン"),
     ("danger.fill", "bg.surface", 3.0, "エラーのアイコン"),
     ("success.fill", "bg.surface", 3.0, "成功のアイコン"),
+    ("seal.text", "bg.surface", 4.5, "確定の印の文字"),
+    ("seal.fill", "bg.surface", 3.0, "確定の印の輪"),
+    ("seal.text", "seal.bg", 4.5, "確定の印の文字（印の地）"),
+    ("proposal.text", "bg.surface", 4.5, "提案の文字"),
+    ("proposal.line", "bg.surface", 3.0, "提案の点線"),
+    ("text.default", "accent.bg", 4.5, "選んだ行・引いた原文の行の文字"),
     ("text.default", "warning.bg", 4.5, "名前が同じ行の文字（問題解決）"),
-    ("text.default", "accent.bg", 4.5, "選んだ解き方・引いた原文の行の文字（問題解決）"),
+    ("warning.text", "bg.surface", 4.5, "注意の文字（地の上）"),
+    ("danger.text", "bg.surface", 4.5, "エラーの文字（地の上）"),
+    ("success.text", "bg.surface", 4.5, "成功の文字（地の上）"),
+    # 画面の全体図と枠の見本（design/mocks/overview/）で使う組（#220）
+    ("text.muted", "bg.canvas", 4.5, "副題・補足（地の上）"),
+    ("text.faint", "bg.canvas", 4.5, "弱い文字（目次・地の上）"),
+    ("text.default", "bg.subtle", 4.5, "全体図の帯（記録・ゲート・横断）の中の文字"),
+    ("seal.text", "bg.selected", 4.5, "確定の印の文字（選択中の行）"),
+    ("seal.fill", "bg.selected", 3.0, "確定の印の輪（選択中の行）"),
+    ("warning.text", "bg.selected", 4.5, "食い違いの札の文字（選択中の行）"),
+    ("warning.fill", "bg.selected", 3.0, "食い違いの札のアイコン（選択中の行）"),
+    ("accent.fill", "bg.selected", 3.0, "選択中の行の左の線"),
+    ("accent.fill", "bg.subtle", 3.0, "全体図の主な流れの線（記録・ゲートの帯の上）"),
+    ("border.strong", "bg.subtle", 3.0, "全体図のフェーズ2以降の箱と線（帯の上）"),
+    ("text.muted", "bg.surface", 3.0, "全体図の画面の間の移動の線と矢印"),
 ]
+# rule.default・rule.strong（罫）は節と行を区切る飾りの線で、意味を持たないため検査の組に入れない。
+# 区切りの意味は見出しの文字と余白で伝える。
 
 
 def main():

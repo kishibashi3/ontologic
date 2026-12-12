@@ -4,13 +4,13 @@
 //! 個体の型は `rdf:type` の事実、クラスの上下は `rdfs:subClassOf` の事実で読む。確定層だけを読み、事実は変えない。
 //! 打ち切り・サンプリングは入れない（決定の記録 0033）。型の判断は決定の記録 0036。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::backend::{
     Backend, ConflictKind, ConflictStatus, ConflictTarget, FactQuery, NewConflict,
 };
 use crate::model::{
-    Basis, Candidate, ConflictId, Fact, IndividualId, Iri, Literal, Term, VersionNo,
+    Basis, Candidate, ConflictId, Fact, FactKey, IndividualId, Iri, Literal, Term, VersionNo,
 };
 use crate::verify::{subject_rep, term_key};
 use crate::view::IdentityView;
@@ -215,15 +215,33 @@ impl<B: Backend> Store<B> {
 
     /// 型の適合の結果を衝突としてキューに出す。事実は変えず、確定を止めない。最新を読む。
     ///
-    /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語。出典は問わない）の、
-    /// 同じ側・同じ期待の型・同じ種別の衝突が `Open` でも `Resolved` でもすでにあれば出さない。候補は、出典違いのすべての事実の `Retract`
-    /// を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
+    /// 不適合は `TypeMismatch`、型が不明なものは `Other("型が不明")`。同じ事実（主語・述語・目的語）の、
+    /// 同じ側・同じ期待の型・同じ種別の衝突が、**その出典の事実**を候補に持って `Open` ですでにあれば出さない。
+    /// 別の出典から後で来た事実は、新しい衝突として出す。出典違いの同じ三つ組は 1 件の衝突にまとめ、候補は
+    /// 出典違いのすべての事実の `Retract` を並べる（根拠は仮: その事実自身の出典。人が根拠を書き足して提案する）。
+    ///
+    /// `Resolved` の衝突は、候補の事実が**すべて確定層にまだあるとき**（取り消さずに「問題なし」と閉じたとき）だけ、
+    /// その事実を受け持って出さない。候補の一部が確定層から消えているときは、残った事実を出す（#191）。限界:
+    /// - 取り消さずに閉じた後に、候補の 1 件が別の理由で取り下げられると、残りが 1 回上がる
+    /// - 取り下げた事実を同じ出典で足し直すと、古い `Resolved` の衝突がまた受け持ち、その事実は上がらない
+    ///
+    /// 確定層の事実は、`Resolved` の型の衝突の候補の（主語, 述語）ごとに読む。候補と同じ（主語, 述語）の事実の
+    /// どれかの出典が読めないときは、全体が `Err` になる。語彙に述語の定義域・値域がある間は、その述語の事実を
+    /// `check_types` がすでに読んでいるので、この絞った読みで新しく `Err` が増えることはない。ただし、述語の定義域・値域が
+    /// 取り下げられて語彙から外れると、`check_types` はその述語の事実を読まなくなるが、`Resolved` の候補が残っていれば
+    /// ここでは読む。その事実の出典が読めないときは、この場合に限って `Err` が増える。
     ///
     /// # Errors
     /// バックエンドの失敗。
     pub async fn open_type_issues(&self) -> Result<Vec<ConflictId>, Error> {
         let view = self.identity_view(None).await?;
+        // すでにある衝突が受け持つ事実（出典ごと）。鍵は事実の側・期待の型・種別・三つ組と、出典。
+        // Open の衝突は、候補の事実すべてを受け持つ。Resolved の衝突は、候補の事実がまだすべて確定層にあるとき
+        // （人が「問題なし」と閉じたとき）だけ受け持つ。候補の一部が取り消されて閉じたときは、残った事実を
+        // 受け持たない（残りは型の検算の候補に上がる。#191）。限界は doc comment に書く。
         let mut seen: BTreeSet<String> = BTreeSet::new();
+        // 確定層の事実。Resolved の型の衝突の候補の（主語, 述語）ごとに、必要になったときだけ読む。
+        let mut alive: HashMap<(Iri, Iri), HashSet<FactKey>> = HashMap::new();
         for st in [ConflictStatus::Open, ConflictStatus::Resolved] {
             for c in self.conflicts(st).await? {
                 if !is_type_kind(&c.kind) {
@@ -233,21 +251,53 @@ impl<B: Backend> Store<B> {
                     Some(Basis::Statement(s)) => s.lines().next().unwrap_or("").to_owned(),
                     _ => continue,
                 };
-                for cand in &c.candidates {
-                    if let Candidate::Retract { key, .. } = cand {
-                        seen.insert(issue_key(&c.kind, &head, key.fact(), &view));
+                let keys: Vec<&FactKey> = c
+                    .candidates
+                    .iter()
+                    .filter_map(|cand| match cand {
+                        Candidate::Retract { key, .. } => Some(key),
+                        _ => None,
+                    })
+                    .collect();
+                if st == ConflictStatus::Resolved {
+                    let mut retracted = false;
+                    for k in &keys {
+                        let at = (k.fact().subject().clone(), k.fact().predicate().clone());
+                        if !alive.contains_key(&at) {
+                            let query = FactQuery {
+                                subject: Some(at.0.clone()),
+                                predicate: Some(at.1.clone()),
+                            };
+                            let now = self
+                                .facts(&query, None)
+                                .await?
+                                .into_iter()
+                                .map(|r| r.fact.key())
+                                .collect();
+                            alive.insert(at.clone(), now);
+                        }
+                        if !alive[&at].contains(*k) {
+                            retracted = true;
+                            break;
+                        }
                     }
+                    if retracted {
+                        continue;
+                    }
+                }
+                for key in keys {
+                    seen.insert(source_issue_key(&c.kind, &head, key.fact(), &view));
                 }
             }
         }
         // 出典だけが違う同じ三つ組は 1 件の衝突にまとめる。まとめた衝突の候補は、出典違いのすべての事実の `Retract` を並べる
-        // 組の添字を引いて、まとめを O(n) にする（先頭から探すと O(n×k)）。出す順は最初に現れた順。
+        // 組の添字を `BTreeMap` で引いて、まとめを O(n log k) にする（先頭から探すと O(n×k)。k は組の数）。出す順は最初に現れた順。
         let mut groups: Vec<Vec<TypeIssue>> = Vec::new();
         let mut index: BTreeMap<String, usize> = BTreeMap::new();
         for i in self.check_types(None).await? {
             let (kind, head) = describe(&i);
             let key = issue_key(&kind, &head, &i.fact, &view);
-            if seen.contains(&key) {
+            if seen.contains(&source_issue_key(&kind, &head, &i.fact, &view)) {
                 continue;
             }
             match index.get(&key) {
@@ -336,6 +386,16 @@ fn describe(i: &TypeIssue) -> (ConflictKind, String) {
         TypeVerdict::Mismatch { .. } => (ConflictKind::TypeMismatch, head),
         TypeVerdict::Unknown => (ConflictKind::Other(UNKNOWN_KIND.to_owned()), head),
     }
+}
+
+/// `issue_key` に出典を足した鍵。すでにある衝突が、どの出典の事実を受け持つかを引く。
+fn source_issue_key(kind: &ConflictKind, head: &str, f: &Fact, view: &IdentityView) -> String {
+    format!(
+        "{}|{}|{}",
+        issue_key(kind, head, f, view),
+        f.source().record().as_str(),
+        f.source().location().as_str()
+    )
 }
 
 fn issue_key(kind: &ConflictKind, head: &str, f: &Fact, view: &IdentityView) -> String {

@@ -94,7 +94,7 @@ fn build(n: usize, index: Option<&mut RecordIndex>) -> S {
             let dir =
                 std::env::temp_dir().join(format!("measure_verify_{n}_{}", std::process::id()));
             std::fs::create_dir_all(&dir).expect("dir");
-            // 1 行 1 バイト。`Store::source` は呼ぶたびに本文を丸ごと読むので、構築が事実の数の 2 乗で遅くなるのを抑える。
+            // 1 つの記録に事実の数だけの行を持たせる（#194: `Store::source` が本文を読むと、構築が事実の数の 2 乗になっていた）。
             let body = "x\n".repeat(rows.len());
             std::fs::write(dir.join("r.txt"), body).expect("write");
             ix.ingest(&s, &dir, &RecordReaders::default())
@@ -178,7 +178,7 @@ fn main() {
         );
     }
     println!(
-        "\n## `check_sources`（`RecordIndex` つき、ms、各 3 回の中央値 [最小–最大]、メモリ内）\n\n| 事実の数（本文の行数） | 確かめた（位置あり） | 位置なし | 確かめていない | 時間 | 索引の作成（ingest） |\n|---|---|---|---|---|---|"
+        "\n## `check_sources`（`RecordIndex` つき、ms、各 3 回の中央値 [最小–最大]、メモリ内）\n\n| 事実の数（本文の行数） | 確かめた（位置あり） | 位置なし | 確かめていない | 時間 | 構築（ingest を含む） |\n|---|---|---|---|---|---|"
     );
     for n in indexed_sizes {
         let mut ix = RecordIndex::open(":memory:").expect("index");
@@ -194,7 +194,7 @@ fn main() {
         }
         let r = r.expect("report");
         println!(
-            "| {} | {} | {} | {} | {} | （構築に含む {build_ms:.0}） |",
+            "| {} | {} | {} | {} | {} | {build_ms:.0} |",
             r.checked,
             r.location_verified,
             r.missing_locations.len(),

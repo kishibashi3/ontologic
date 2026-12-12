@@ -190,18 +190,32 @@ impl Approver {
 
 ### 4.4 分解（スプリット）
 
-構想書 §8 は分解を一級の操作とする。本書では**型と契約だけ**を決め、手順の細部は分解を実装する issue で決める（フェーズ1の MVP に必須でない）。
+構想書 §8 は分解を一級の操作とする。個体の分解は #21 で実装した（提案: #21 issuecomment-7636761326、判断: issuecomment-7636827231・7636848380）。型の分解は #225。
 
 ```rust
 pub struct SplitSpec {
     pub individual: IndividualId,
-    pub parts: Vec<SplitPart>,           // 割ったあとの個体
+    pub parts: Vec<SplitPart>,           // 2 つ以上。割ったあとの個体
+    pub basis: Basis,                    // なぜ割るか（空は EmptyBasis）
 }
 pub struct SplitPart { pub id: IndividualId, pub facts: Vec<FactKey> /* 出典に戻って決めた振り分け */ }
+
+impl Store {
+    pub async fn plan_split(&self, individual: &IndividualId, rules: Vec<SplitRule>) -> Result<SplitPlan, Error>; // 読むだけ
+    pub async fn splits(&self, since: Option<VersionNo>) -> Result<Vec<SplitRecord>, Error>;
+}
 ```
 
-- 分解は `Candidate::Split` として提案・確定し、版を持つ変更になる。確定すると、元の個体の事実は `retracted` の版が付き、振り分け先の個体に同じ出典つきで新しい事実が確定する。**過去の版の読み取りは変わらない**
-- 次は決まっていない（§10）: 元の個体が目的語の位置にある事実の扱い、どこにも振り分けなかった事実の扱い、元の個体に付いている接続の扱い、型の分解（構想書 §8 は「個体・型」）。過去の版の読み取りに関わるので、実装する前に決める
+- 分解は `Candidate::Split` として提案・確定し、1 件 = 1 つの `Change`（`ChangeKind::Split`）= 1 つの版になる。確定すると、移した行は `retracted` の版が付き、振り分け先の個体に同じ出典つきの新しい行が `introduced` で入る。**過去の版の読み取りは変わらない**。分解の前の版は、既存の `facts`・`export` の `at` で読む
+- 振り分けの下書きは `plan_split` が出す。元の個体が**主語・目的語のどちらの位置**にある有効な行も、出典（記録、または記録と位置）の規則に当てる。2 つ以上の部分の規則に当たる行は `ambiguous`、どれにも当たらない行は `unassigned` に載せる。優先順位で黙って選ばない。人が解いてから `SplitSpec` を作る
+- 目的語の位置の行は、目的語を部分の IRI に置き換えた行を足す。主語と目的語の両方が元の個体の行は、両方の位置を同じ部分に置き換える（1 つの `FactKey` は 1 つの部分にだけ入るので、位置ごとに別の部分へは割れない）
+- `propose` は形を拒む（`InvalidInput`）: 部分が 2 つ未満、部分の個体の重複、`FactKey` の重複、事実のない部分、元の個体に付かない事実。空の根拠は `EmptyBasis`
+- `confirm` は、元の個体に有効な接続が付いていれば、同じ提案に `RevokeIdentity` が無い限り `SplitHasLinks` で拒む（元の個体を部分として残す場合も。付け直しは新しい根拠をつけた `ClaimIdentity`。同じ提案で取り消した接続の相手と部分をつなぐ `ClaimIdentity` の根拠が、取り消した接続の根拠（`Basis` の値）と等しければ `SplitReusedBasis`）。元の個体に開いた衝突があれば、種別を問わず `OpenConflict`
+- 振り分けなかった有効な行が元の個体に残るなら `SplitIncomplete`、部分の個体（元の個体を除く）が取り下げ済みを含めてすでに事実か接続を持つなら `PartExists`（黙った統合の禁止）。この 2 つは `apply` の中で原子的に確かめる（§7.2 契約 10）
+- 元の個体を部分の 1 つとして残してよい（`parts` の 1 つの `id` が元の個体と同じ）。その部分の `facts` は残す行で、取り下げない
+- 分解した後、元の個体（部分として残したものを除く）が主語・目的語の位置にある `AddFact`（`ChangeType` の `add` を含む）と、元の個体を指す `ClaimIdentity` は `SplitIndividual` で拒む。誤りに部分の IRI を載せる。拒むのは「どの部分か決めないまま書くこと」だけ
+- 系譜（元 → 部分）は事実にせず、`SplitRecord`（版・提案者・承認者・根拠・部分ごとの件数）として持つ。`splits()` と `export_history` の両方から読める。分解を戻す操作は足さない。割りすぎたときは、部分同士を根拠つきの `ClaimIdentity` でつなぐ
+- 取り下げの根拠は出典でなければならない。分解の根拠が説明（`Basis::Statement`）のときは、移した行の取り下げ根拠に行自身の出典を置き、本当の根拠は `SplitRecord.basis` が持つ
 - 接続でつないだだけの個体は、接続を取り消せば済む。分解が要るのは、事実が混ざった個体に直接付いている場合に限る（構想書 §8）
 
 ## 5. 同一性（名寄せ）
@@ -307,13 +321,14 @@ impl Store {
     pub async fn record(&self, id: &RecordId) -> Result<Record, Error>;
     pub async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, Error>; // 記録の ID と全出所（索引の再構築、§9.3）
     pub async fn changes(&self, since: Option<VersionNo>) -> Result<Vec<Change>, Error>;
-    pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG
+    pub async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, Error>; // N-Quads・JSON-LD・TriG・Turtle
+    pub async fn export_history(&self, fmt: ExportFormat) -> Result<Vec<u8>, Error>; // 取り下げ済みの行・取り消した接続を含む。断定しない
 }
 ```
 
 - 断面は、これらの読み取りを呼ぶコードとして書ける（構想書 §10「断面定義はただのコード」）。バックエンドが SPARQL を持つときだけ、断面は名前つき SPARQL クエリを使える。ただし SPARQL は `Backend` の**任意の能力**（§7.3）で、`Store` の公開 API には出さない（原則「外部はアダプタで閉じる」）
 - 「記録なし」と「事実が無い」は、読み取りの結果で区別できる（`Term::NoRecord` の事実があるか、事実が無いか）
-- `export` は、版を指定した確定層を RDF（出典を落とさない形式）に書き出す。出典を落とす Turtle は、グラフ単位の書き出しとして別に扱う（#8 で書く）
+- `export` は、確定層（版を指定しなければいまの断面。取り下げ済みを含めない）と、現在の `Open` の提案を、事実ごとの `rdf:Statement` と出典のノードで書き出す（決定の記録 0041）。書き出した版を `asOfVersion` に書く。提案は断定せず、接続は `IdentityLink` で、`owl:sameAs` は出さない。`export_history` は取り下げ済みの行・取り消した接続を含み、どの行も断定しない
 
 ## 7. バックエンドの境界
 
@@ -335,6 +350,7 @@ pub trait Backend: Send + Sync {
     // 記録
     async fn put_record(&self, rec: NewRecord) -> Result<RecordId, BackendError>;
     async fn record(&self, id: &RecordId) -> Result<Option<Record>, BackendError>;
+    async fn record_exists(&self, id: &RecordId) -> Result<bool, BackendError>; // 本文を読まずに登録済みかだけを返す（`Store::source` が事実ごとに呼ぶ。既定は `record` で調べる。#194）
     /// 同じ記録 ID に複数の出所パスが対応する。各 (ID, パス) の組を一度ずつ返す。
     /// 出所の列挙に対応しないバックエンドはエラーを返す。
     async fn record_origins(&self) -> Result<Vec<(RecordId, String)>, BackendError>;
@@ -374,6 +390,8 @@ pub trait Backend: Send + Sync {
 
     /// 確定層を書き出す（出典を落とさない形式）。
     async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> Result<Vec<u8>, BackendError>;
+    /// 取り下げ済みの行と取り消した接続を含む書き出し。どの行も断定しない。
+    async fn export_history(&self, fmt: ExportFormat) -> Result<Vec<u8>, BackendError>;
 }
 ```
 
@@ -390,6 +408,7 @@ pub trait Backend: Send + Sync {
 7. 同じ `FactKey` の事実を、有効なまま二重に持たない（取り下げた行は何本あってもよい）
 8. 提案の遷移は `apply` の原子的な単位の中で行う。`apply` は提案が `Open` であることを確かめ、そうでなければ何も書かず `ProposalNotOpen` エラーを返す。`close_proposal` と `apply` は同じ提案について互いに排他で、取り下げ・却下された提案が確定することも、確定した提案が `Open` に残ることも無い。**提案に結び付いた衝突（`pending_proposal`、§8）も同じ単位で動く**: `apply` は、その提案の確定と同時に結び付いた衝突を `Open → Resolved` にし、`close_proposal` は、提案の却下・取り下げと同時に結び付けを外し、**その `ProposalId` を衝突の `rejected_proposals` に追記する**（衝突は `Open` のまま。外すことと追記は同じ単位）。`attach_proposal` と `put_proposal_attached` も、`apply`・`close_proposal`・`resolve_conflict` と同じ排他の対象で、`Open` でなくなった提案や、すでに結び付いた衝突、`Open` でない衝突には書かない。**結び付いた衝突（`pending_proposal` が `Some`）を `resolve_conflict` で直接解くことはできない**: 何も書かず `ConflictState` を返す（先にその提案を `reject`・`withdraw` して結び付けを外させる）。これで、衝突が `Resolved` になったあとに結び付いた提案が `confirm` され、`apply` が閉じた衝突を閉じる指示を持つ、という形は起きない。`apply` は、衝突を `Resolved` にするとき `pending_proposal` を消し、承認者・提案者・根拠を `resolution` に残す。別の呼び出しで衝突を書き換えることはしない（確定の途中で提案が `Confirmed`・衝突が `Open` のまま、という半端な状態を作らない）
 9. `ChangeSet` の前提（対象の個体に開いた同一性の衝突が無いこと）を `apply` の中で確かめ、破れていれば何も書かず `OpenConflict` を返す。衝突の開始（`put_conflict`）は版を進めないが、この前提で `apply` と排他になる
+10. `ChangeSet.splits`（分解）があれば、同じ単位の中で、(a) 元の個体に付く有効な行（主語・目的語の位置、同じ書き込みで取り下げる行と残す行を除く）が残らないこと、(b) 部分の個体（元の個体を除く）が取り下げ済みを含めて事実・接続を持ったことがないこと、を確かめ、破れていれば何も書かず `SplitIncomplete` / `PartExists` を返す。取り下げ・足し直し・系譜の記録は 1 つの版で一緒に入る。`individual_seen`・`splits` で読める
 
 ### 7.3 任意の能力
 
@@ -407,7 +426,7 @@ pub trait Backend {
 
 #8 は、バックエンドの契約を確かめる**共通の試験**を、1 つの関数群として書く（`fn conformance<B: Backend>(make: impl Fn() -> B)`）。最初に通すのは Oxigraph（§11）。SQLite のアダプタを書くときに、同じ関数に通す（先には書かない）。#3 の試作は、Oxigraph 側のテストが SPARQL を直接使い、SQLite 側に同じ場面を書き直したため、同じ trait に通せていなかった（`docs/backend-eval-result.md` §1）。本書の trait はこれを直す位置にある。
 
-適合試験に含めるもの: 7.2 の契約 1〜9（`apply` と `close_proposal`・衝突の開始が同時に走る場面を含む）、不変条件の検査が**バックエンドに依存せず**働くこと（出典なしの拒否、提案者と承認者の同一の拒否、開いた衝突のもとでの接続の拒否）、過去の版の読み取りの安定、同名異物が接続なしで別であること。
+適合試験に含めるもの: 7.2 の契約 1〜10（`apply` と `close_proposal`・衝突の開始が同時に走る場面を含む）、不変条件の検査が**バックエンドに依存せず**働くこと（出典なしの拒否、提案者と承認者の同一の拒否、開いた衝突のもとでの接続の拒否）、過去の版の読み取りの安定、同名異物が接続なしで別であること。
 
 ## 8. 衝突
 
@@ -514,7 +533,7 @@ pub enum PolicyOutcome {
 | 何が未検証か | 構想書 §10 の「実用の速さ」に、検算の数値が無かった（#12 の完了条件） |
 | 確かめ方（#12 段 4） | `examples/measure_verify.rs` で、個体数 1,000・1 万・10 万の確定層に対する検算の時間を測る。`docs/backend-eval-result.md` §5.9 |
 | 暫定の目安 | 10 万体（約 31 万事実）でそれぞれ 2 秒以下（planner が暫定で置いた。候補生成の §9.4 と同じ形。#178 の判断） |
-| 測った結果（§5.9、メモリ内、各 3 回の中央値、1 回の実行） | 10 万体（31 万事実）: `check_contradictions` 約 1.2 s は目安内。`check_types` 約 2.9 s、`check_sources`（索引なし）約 3.4 s は**目安を超えた**。3 つとも個体数にほぼ線形（10 倍で 10.3〜11.7 倍）。`check_sources` の索引つきは約 8.2 s で目安を超えた（直す前は 2 乗で、10 万体で約 34 分。#189 で線形に直した）。100 万体・永続は測っていない |
+| 測った結果（§5.9、メモリ内、各 3 回の中央値。索引つきは別の実行） | 10 万体（31 万事実）: `check_contradictions` 約 1.2 s は目安内。`check_types` 約 2.9 s、`check_sources`（索引なし）約 3.4 s は**目安を超えた**。3 つとも個体数にほぼ線形（10 倍で 10.3〜11.7 倍）。`check_sources` の索引つきは約 8.2 s で目安を超えた（直す前は 2 乗で、10 万事実で約 34 分。事実の数は個体数でなく 10 万で、直した後の 31 万事実とは規模が違う。#189 で線形に直した）。100 万体・永続は測っていない |
 | 成り立たないとき | **目安は動かさず、超えた数値をそのまま載せる。近似（打ち切り・サンプリング）は入れない**（0033）。超えた 3 つ（`check_types` 約 2.9 s・`check_sources` 索引なし 約 3.4 s・索引つき 約 8.2 s。§5.9）の扱いと #12 を閉じるかは @muse に上げて決める |
 
 ## 10. 未決・留保
@@ -524,7 +543,7 @@ pub enum PolicyOutcome {
 | 人の確認の偽称（`ActorKind::Human` の申告） | 未決。ダッシュボードの認証の issue で決める（§4.3 の限界） |
 | 同期 API か非同期か | 所有者の回答（2026-12-10、issuecomment-7578229663 と、訂正の補足 issuecomment-7578237140。後のほうが有効）: **非同期ノンブロッキングが希望。実装の痛みが大きければ同期でよい**。痛みの見極めは fleet に任せる。**既定は非同期**とする。#8 の著者が実装中に痛みを記録し、同期に倒すときはその理由をこの行と決定の記録 0013 に書く（`docs/norms/autonomy.md` 第 5.4 節の範囲。所有者に上げる必要は無い）。見極める点: `Backend` trait の async 化（ランタイムに依らない `async fn` in trait で足りるか）、Oxigraph が同期 API であること（アダプタの中でブロッキングをどう隔てるか）。**見極めの結果（2026-12-10、#8 の著者）: 非同期で進める（同期には倒さない）**。所有者の前提（いまの async は軽量スレッドが前提で痛みは小さい）に当たらない痛みを探したが、当たったのは次の 2 つだけで、どちらも同期に倒す理由にならない。(1) 使い捨ての試作（ランタイム非依存の `async fn` in trait ＋同期の Oxigraph メモリ内ストアを包んだアダプタ）で、`tokio::spawn`（Send 境界）と、ランタイム無しの手書き `block_on` の両方で通った。ランタイムを利用側に強いない。(2) 痛みは 2 点。ア）ネイティブの `async fn` in trait は `dyn Backend` にできない。`Store<B: Backend>` をジェネリックにする（§7.3 の `dyn SparqlCapability` は async を持たないので影響しない）。イ）Oxigraph は同期 API で、メモリ内なら `await` を挟まず即座に終わるが、RocksDB の永続ストアは実行器のスレッドを塞ぐ。これは永続化を使うときの課題で、#8 の範囲（メモリ内）では起きない。永続化のアダプタを書くときに、`spawn_blocking` 等で隔てる（ランタイムの選択はアダプタの側の feature に閉じ、core には入れない）。**同期 API しか持たない crate が要ることは、前提を崩す痛みだが、アダプタの内側に閉じ、公開 API の形を変えない**ため、既定のまま非同期とする。RocksDB のビルドの重さは同期・非同期に関係しない（§9.1）。この行は決着 |
 | 企業の既存基盤（Fabric IQ 等）が `apply` の契約を満たせるか | 要調査（構想書 §14）。本書は必須の範囲（§7.2）だけを定め、実現可能性は調べない |
-| 分解（`Split`）の手順の細部 | 型と契約だけ（§4.4）。MVP に必須でなく、実装する issue で決める。決まっていないこと: 元の個体が目的語の位置にある事実、振り分けなかった事実、元の個体に付いている接続、型の分解 |
+| 型の分解 | 個体の分解は §4.4 で決着（#21）。型の分解は #225 |
 | 未定義の型の細部 | `TypeChange`・`FactQuery`・`LinkFilter`・`NewConflict`・`ConflictTarget`・`Resolution` / `ResolutionRecord`・`PolicyId`・`Error` と `BackendError` の値の一覧は、#8 で定義する。性質（出典・分離・排他）は本書の §3〜§8 が定める |
 | 発行した断面の記録（版・定義の版とともに固定する） | 断面生成の issue で決める。本書の API は、版を指定した読み取りと、`VersionNo` を断面の記録が指せること、で足りる |
 | 型の適合などの検算ロジック | 検算支援の issue で決める。本書は衝突を出す入口（`open_conflict`）だけを持つ |

@@ -24,7 +24,10 @@ pub use oxigraph_backend::OxigraphBackend;
 pub use store::{ConflictPolicy, PolicyOutcome, Store};
 pub use type_check::{Side, TypeIssue, TypeReport, TypeVerdict};
 pub use verify::{Contradiction, FUNCTIONAL, SourceReport};
-pub use view::{IdentityLink, IdentityView, Resolution, StoredFact};
+pub use view::{
+    IdentityLink, IdentityView, Resolution, SourceSelector, SplitPlan, SplitRecord, SplitRule,
+    StoredFact,
+};
 
 /// このライブラリの版（`Cargo.toml` の `version`）を返す。
 #[must_use]

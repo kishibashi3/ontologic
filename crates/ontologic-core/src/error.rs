@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::backend::BackendError;
-use crate::model::{ConflictId, ModelError, ProposalId, RecordId};
+use crate::model::{ConflictId, FactKey, IndividualId, LinkId, ModelError, ProposalId, RecordId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -31,6 +31,20 @@ pub enum Error {
     AlreadyConfirmed,
     /// 接続がすでに取り消し済み。
     AlreadyRevoked,
+    /// 分解で、元の個体に付く有効な行が振り分けられずに残る。
+    SplitIncomplete(Vec<FactKey>),
+    /// 分解の部分の個体が、すでに事実か接続を持ったことがある。
+    PartExists(IndividualId),
+    /// 分解する個体に有効な接続が付いている（同じ提案で取り消していない）。
+    SplitHasLinks(Vec<LinkId>),
+    /// 同じ提案で取り消した接続（`link`）と同じ根拠で、その相手と部分（元の個体を残すときはそれ）を
+    /// つなぐ `ClaimIdentity` は付けられない。付け直しには新しい根拠が要る。
+    SplitReusedBasis { link: LinkId, part: IndividualId },
+    /// 分解された個体に、新しい事実・接続は付けられない。`parts` は分解の部分。宛先を直す。
+    SplitIndividual {
+        individual: IndividualId,
+        parts: Vec<IndividualId>,
+    },
     /// 提案が `Open` でない。
     ProposalNotOpen(ProposalId),
     /// 対象に開いた衝突が残っている（#42）。
@@ -73,6 +87,8 @@ impl From<BackendError> for Error {
             BackendError::AlreadyRevoked(_) => Error::AlreadyRevoked,
             BackendError::NotFound(s) => Error::NotFound(s),
             BackendError::AlreadyConfirmed => Error::AlreadyConfirmed,
+            BackendError::SplitIncomplete(k) => Error::SplitIncomplete(k),
+            BackendError::PartExists(i) => Error::PartExists(i),
             BackendError::UnknownRecord(r) => Error::UnknownRecord(r),
             BackendError::Storage(s) => Error::Backend(s),
         }

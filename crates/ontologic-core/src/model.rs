@@ -419,9 +419,28 @@ pub struct TypeChange {
     pub basis: Source,
 }
 
-/// 提案の中の 1 件の変更。確定層に入る変更はすべてこれを通る（§4.1）。
+/// 割ったあとの個体 1 つと、そこへ振り分ける事実（出典に戻って決めた振り分け）。
 ///
-/// `Split` の中身は #8 の後段で定義する（MVP に必須でない。決定の記録 0022）。
+/// `facts` は元の個体が主語または目的語の位置にある有効な行の `FactKey`。元の個体を部分として残すとき
+/// （`id` が元の個体と同じ）の `facts` は、元の個体に残す行である（取り下げない）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitPart {
+    pub id: IndividualId,
+    pub facts: Vec<FactKey>,
+}
+
+/// 個体の分解（`docs/library-api.md` §4.4）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitSpec {
+    /// 割る対象。
+    pub individual: IndividualId,
+    /// 割ったあとの個体。2 つ以上。どの `FactKey` も 1 つの部分にだけ入る。
+    pub parts: Vec<SplitPart>,
+    /// なぜ割るか。空は `EmptyBasis`。
+    pub basis: Basis,
+}
+
+/// 提案の中の 1 件の変更。確定層に入る変更はすべてこれを通る（§4.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Candidate {
     AddFact(Fact),
@@ -440,6 +459,8 @@ pub enum Candidate {
         link: LinkId,
         basis: Basis,
     },
+    /// 個体の分解。事実は取り下げて振り分け先に足す。過去の版は書き換えない（#21）。
+    Split(SplitSpec),
 }
 
 #[cfg(test)]

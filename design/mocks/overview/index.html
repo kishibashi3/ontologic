@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>画面の全体図 — モック</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="mock.css">
+  <script>
+    // モック専用: URL の #dark / #light で配色を固定する（撮影用）。実装には持ち込まない。
+    const theme = location.hash.slice(1);
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  </script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.5" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="2.5" fill="currentColor" stroke="none"/><circle cx="8" cy="15" r="2.5" fill="currentColor" stroke="none"/><path d="M5 5 15 7 8 15Z" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-source" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75M6 8h4.25M6 10.75h4.25"/></symbol>
+  <symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 1.75 15 14H1Z"/><path d="M8 6v3.5M8 11.75v.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v3.75M8 11v.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.6-2.9 2.6-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></symbol>
+  <symbol id="i-org" viewBox="0 0 16 16"><path d="M2.5 14V3.5l6-1.75V14M8.5 6h5v8M1.5 14h13M5 6v.01M5 8.5v.01M5 11v.01M11 8.5v.01M11 11v.01"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-task" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 16 16"><path d="M3.5 14.25V2h8.25l-1.75 3 1.75 3H3.5"/></symbol>
+  <symbol id="i-types" viewBox="0 0 16 16"><path d="m8 1.75 6.25 3.25L8 8.25 1.75 5Z"/><path d="m1.75 8 6.25 3.25L14.25 8M1.75 11 8 14.25 14.25 11"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 16 16"><path d="M5 3.5h8.5M5 8h8.5M5 12.5h8.5M2.25 3.5v.01M2.25 8v.01M2.25 12.5v.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.75 3.75h4.5l1.5 1.75h6.5v7.75H1.75Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75"/></symbol>
+  <symbol id="i-run" viewBox="0 0 16 16"><path d="M8 1.75v2.5M8 11.75v2.5M1.75 8h2.5M11.75 8h2.5M3.6 3.6l1.75 1.75M10.65 10.65l1.75 1.75M3.6 12.4l1.75-1.75M10.65 5.35l1.75-1.75"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/></symbol>
+  <symbol id="i-block" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m3.6 3.6 8.8 8.8"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M2.75 8h10.5M9 3.75 13.25 8 9 12.25"/></symbol>
+  <symbol id="i-gate" viewBox="0 0 16 16"><path d="M2.25 14V3.25h11.5V14M2.25 7h11.5M8 7v7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2.1-2.1a2.75 2.75 0 0 0-3.9-3.9l-.85.85M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2.1 2.1a2.75 2.75 0 0 0 3.9 3.9l.85-.85"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 16 16"><path d="M9.75 3.4a2.75 2.75 0 0 1 3 4.45l-1.6 1.6M6.25 12.6a2.75 2.75 0 0 1-3-4.45l1.6-1.6M2 2l12 12"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.25 3 2.25 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.75 6.5-4.75S14.5 8 14.5 8s-2.4 4.75-6.5 4.75S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7.25" rx="1.5"/><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 16 16"><path d="M3 2.25v11.5M3 5h4.5M3 10.5h4.5"/><rect x="8.5" y="3" width="5.25" height="4" rx="1"/><rect x="8.5" y="8.5" width="5.25" height="4" rx="1"/></symbol>
+  <symbol id="i-split" viewBox="0 0 16 16"><path d="M8 14V8M8 8 3.5 3.5M8 8l4.5-4.5M3.5 6.5v-3h3M12.5 6.5v-3h-3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+<main class="page">
+  <div class="page-head">
+    <h1>画面の全体図</h1>
+    <p>記録から提案層、ゲートを通って確定層へ。確定層から見る人ごとの断面を切る。画面の切り替え方は「全画面で共通の枠」に置いた</p>
+  </div>
+
+  <section class="card" aria-labelledby="map-h">
+    <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-tree"/></svg><h2 id="map-h">全体図と遷移</h2></div>
+    <div class="map-wrap" tabindex="0" role="region" aria-label="全体図（狭い画面では横に送る）"><svg class="map" viewBox="0 0 1336 724" role="group" aria-labelledby="map-title map-desc">
+<title id="map-title">ontologic の画面の全体図</title>
+<desc id="map-desc">記録のディレクトリから取り込みで提案層へ、問題解決のゲートで確定層へ、確定層の断面から確認専用の断面を切って発行する。内部用の画面からは出典の札で記録の原文と位置へ辿れる。今の発行は CLI で内部用のダッシュボード全体を記録にする。確認専用の画面を発行するかは未決。画面の一覧と遷移の一覧は図の下の表にある。</desc>
+<defs><marker id="ar-nav" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 10 5 0 10z"/></marker><marker id="ar-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow arrow--main" d="M0 0 10 5 0 10z"/></marker><marker id="ar-trace" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow arrow--trace" d="M0 0 10 5 0 10z"/></marker><marker id="ar-later" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow arrow--later" d="M0 0 10 5 0 10z"/></marker><marker id="ar-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow arrow--open" d="M0 0 10 5 0 10z"/></marker><marker id="ar-publish" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow arrow--publish" d="M0 0 10 5 0 10z"/></marker></defs>
+<rect class="zone" x="16" y="40" width="200" height="500" rx="12"/>
+<text class="zone-label" x="30" y="64">記録</text><text class="zone-sub" x="30" y="81">マウントしたディレクトリ</text><rect class="zone zone--proposed" x="228" y="40" width="208" height="500" rx="12"/>
+<text class="zone-label zone-label--proposed" x="242" y="64">提案層</text><text class="zone-sub" x="242" y="81">抽出した候補。まだ確定しない</text><rect class="zone" x="448" y="40" width="208" height="500" rx="12"/>
+<text class="zone-label" x="462" y="64">ゲート</text><text class="zone-sub" x="462" y="81">人が根拠を付けて確定する</text><rect class="zone zone--confirmed" x="668" y="40" width="440" height="500" rx="12"/>
+<text class="zone-label zone-label--confirmed" x="682" y="64">確定層の断面</text><text class="zone-sub" x="682" y="81">描画のたびに語彙から作る</text><rect class="zone zone--publish" x="1120" y="40" width="200" height="500" rx="12"/>
+<text class="zone-label" x="1134" y="64">発行</text><text class="zone-sub" x="1134" y="81">見る人ごとに切って渡す</text><rect class="zone zone--cross" x="16" y="572" width="1304" height="140" rx="12"/>
+<text class="zone-label" x="30" y="596">横断する機能</text><text class="zone-sub" x="30" y="613">左の目次の検索から、どの画面でも開ける。結果は右のパネルに出す</text>
+<path class="edge edge--main" d="M206 138H238" marker-end="url(#ar-main)"/><g class="num-badge" aria-hidden="true"><circle cx="222" cy="116" r="10"/><text x="222" y="120" text-anchor="middle">1</text></g><path class="edge edge--main" d="M422 138H458" marker-end="url(#ar-main)"/><g class="num-badge" aria-hidden="true"><circle cx="442" cy="116" r="10"/><text x="442" y="120" text-anchor="middle">2</text></g><path class="edge edge--main" d="M642 138H680" marker-end="url(#ar-main)"/><g class="num-badge" aria-hidden="true"><circle cx="662" cy="116" r="10"/><text x="662" y="120" text-anchor="middle">3</text></g><path class="edge edge--zone-out" d="M1108 112V324"/><path class="edge edge--main" d="M1108 138H1126" marker-end="url(#ar-main)"/><g class="num-badge" aria-hidden="true"><circle cx="1110" cy="116" r="10"/><text x="1110" y="120" text-anchor="middle">4</text></g><path class="edge edge--publish" d="M1108 298H1126" marker-end="url(#ar-publish)"/><g class="num-badge" aria-hidden="true"><circle cx="1110" cy="276" r="10"/><text x="1110" y="280" text-anchor="middle">5</text></g><g class="elabel"><rect x="1120" y="336" width="190" height="18" rx="4"/><text x="1215" y="349" text-anchor="middle">CLI で内部用の全体を発行</text></g><path class="edge edge--open" d="M1220 166V266" marker-end="url(#ar-open)"/><g class="elabel elabel--open"><rect x="1226" y="206" width="82" height="18" rx="4"/><text x="1267" y="219" text-anchor="middle">未決（問い 2）</text></g><path class="edge" d="M864 138H908" marker-end="url(#ar-nav)"/><path class="edge" d="M888 138V218H908" marker-end="url(#ar-nav)"/><path class="edge" d="M888 218V298H908" marker-end="url(#ar-nav)"/><path class="edge" d="M774 166V266" marker-end="url(#ar-nav)"/><g class="elabel"><rect x="754.0" y="206" width="40" height="18" rx="4"/><text x="774" y="219" text-anchor="middle">未決</text></g><path class="edge" d="M714 166V200H552V170" marker-end="url(#ar-nav)"/><g class="elabel"><rect x="601.0" y="190" width="64" height="18" rx="4"/><text x="633" y="203" text-anchor="middle">件数から</text></g><path class="edge edge--later" d="M206 408H300" marker-end="url(#ar-later)"/><g class="elabel"><rect x="304" y="399" width="124" height="18" rx="4"/><text x="366" y="412" text-anchor="middle">記録から提案を作る</text></g><path class="edge edge--trace" d="M392 166V556"/><path class="edge edge--trace" d="M482 166V556"/><path class="edge edge--trace" d="M1002 326V556"/><path class="edge edge--trace" d="M684 152H676V556"/><path class="edge edge--trace" d="M684 312H676"/><path class="edge edge--trace" d="M392 556H1002"/><path class="edge edge--trace" d="M910 556V612" marker-end="url(#ar-trace)"/><g class="elabel"><rect x="625.0" y="546" width="150" height="18" rx="4"/><text x="700" y="559" text-anchor="middle">出典の札 → 原文と位置</text></g><path class="edge" d="M600 644H816" marker-end="url(#ar-nav)"/><g class="elabel"><rect x="652" y="634" width="112" height="18" rx="4"/><text x="708" y="647" text-anchor="middle">当たった行を押す</text></g>
+<g class="block"><line x1="1136" y1="392" x2="1148" y2="408"/><line x1="1148" y1="392" x2="1136" y2="408"/><text x="1156" y="405">確認専用から内部の画面へ</text><text x="1156" y="423">リンクしない</text></g>
+<g class="node" id="n-dir"><rect x="26" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="38" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
+<text class="node__name" x="62" y="135">記録のディレクトリ</text><text class="node__tag" x="62" y="153">入口　議事録・資料</text></g><g class="node node--later" id="n-editor"><rect x="26" y="380" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="38" y="392" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-decision"/></svg>
+<text class="node__name" x="62" y="405">決定エディタ</text><text class="node__tag" x="62" y="423">フェーズ2　記録を書く</text></g><a href="../ingest/index.html" aria-label="取り込み（作り込む、#14）"><g class="node node--build" id="n-ingest"><rect x="242" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="254" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
+<text class="node__name" x="278" y="135">取り込み</text><text class="node__tag node__tag--build" x="278" y="153">作り込む　#14</text></g></a><a href="../resolve/index.html" aria-label="問題解決（作り込む、#15）"><g class="node node--gate" id="n-resolve"><rect x="462" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="474" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-gate"/></svg>
+<text class="node__name" x="498" y="135">問題解決</text><text class="node__tag node__tag--build" x="498" y="153">作り込む　#15</text></g></a><a href="../dashboard/index.html" aria-label="案件ダッシュボード（断面、#185）"><g class="node" id="n-dash"><rect x="684" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="696" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-types"/></svg>
+<text class="node__name" x="720" y="135">案件ダッシュボード</text><text class="node__tag" x="720" y="153">断面　#185</text></g></a><g class="node" id="n-work"><rect x="912" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="924" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-task"/></svg>
+<text class="node__name" x="948" y="135">課題・宿題</text><text class="node__tag" x="948" y="153">断面　今は節</text></g><g class="node" id="n-decision"><rect x="912" y="190" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="924" y="202" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-decision"/></svg>
+<text class="node__name" x="948" y="215">決定事項</text><text class="node__tag" x="948" y="233">断面　今は節</text></g><g class="node" id="n-people"><rect x="912" y="270" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="924" y="282" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-person"/></svg>
+<text class="node__name" x="948" y="295">関係者</text><text class="node__tag" x="948" y="313">断面　今は節</text></g><a href="../wbs/index.html" aria-label="WBS（未決、#202）"><g class="node node--open" id="n-wbs"><rect x="684" y="270" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="696" y="282" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-tree"/></svg>
+<text class="node__name" x="720" y="295">WBS</text><text class="node__tag node__tag--open" x="720" y="313">未決　#202</text></g></a><g class="node node--later" id="n-pm"><rect x="684" y="430" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="696" y="442" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-types"/></svg>
+<text class="node__name" x="720" y="455">標準 PM 画面</text><text class="node__tag" x="720" y="473">フェーズ2　断面の追加</text></g><a href="../review/index.html" aria-label="確認専用（断面、#17、読むだけ）"><g class="node" id="n-review"><rect x="1130" y="110" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="1142" y="122" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye"/></svg>
+<text class="node__name" x="1166" y="135">確認専用</text><text class="node__tag" x="1166" y="153">断面　#17　読むだけ</text></g></a><g class="node node--source" id="n-published"><rect x="1130" y="270" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="1142" y="282" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-lock"/></svg>
+<text class="node__name" x="1166" y="295">発行した断面</text><text class="node__tag" x="1166" y="313">記録　版を固定</text></g><g class="node node--cross" id="n-search"><rect x="420" y="616" width="180" height="56" rx="28"/>
+<svg class="node__icon" x="432" y="628" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
+<text class="node__name" x="456" y="641">記録の全文検索</text><text class="node__tag" x="456" y="659">横断する機能</text></g><g class="node node--source" id="n-record"><rect x="820" y="616" width="180" height="56" rx="8"/>
+<svg class="node__icon" x="832" y="628" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#i-source"/></svg>
+<text class="node__name" x="856" y="641">記録（原文と位置）</text><text class="node__tag" x="856" y="659">右の原文のパネルで開く</text></g>
+</svg></div>
+    <div class="legend" role="group" aria-label="凡例">
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-build" x="1" y="1" width="26" height="16" rx="4"/></svg>作り込む画面</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-gate" x="1" y="1" width="26" height="16" rx="4"/></svg>ゲート</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-node" x="1" y="1" width="26" height="16" rx="4"/></svg>断面としての画面</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-open" x="1" y="1" width="26" height="16" rx="4"/></svg>未決（置き場所が決まっていない）</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-later" x="1" y="1" width="26" height="16" rx="4"/></svg>フェーズ2以降</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-source" x="1" y="1" width="26" height="16" rx="4"/></svg>記録（画面ではなく、右の原文のパネルで開く）</span>
+<span class="legend__item"><svg width="28" height="18" aria-hidden="true"><rect class="sw-cross" x="1" y="1" width="26" height="16" rx="8"/></svg>横断する機能（画面ではない）</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-main" x1="0" y1="5" x2="32" y2="5"/></svg>主な流れ（番号は下の表）</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-nav" x1="0" y1="5" x2="32" y2="5"/></svg>画面の間の移動</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-trace" x1="2" y1="5" x2="30" y2="5"/></svg>出典を辿る</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-publish" x1="0" y1="5" x2="32" y2="5"/></svg>発行（今の実装）</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-open" x1="0" y1="5" x2="32" y2="5"/></svg>未決の流れ</span>
+<span class="legend__item"><svg width="32" height="10" aria-hidden="true"><line class="ln-later" x1="0" y1="5" x2="32" y2="5"/></svg>フェーズ2以降の流れ</span>
+<span class="legend__item"><svg width="20" height="14" aria-hidden="true"><line class="ln-block" x1="3" y1="2" x2="17" y2="12"/><line class="ln-block" x1="17" y1="2" x2="3" y2="12"/></svg>つながない</span>
+</div>
+  </section>
+
+  <section class="card" aria-labelledby="frame-h">
+    <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><h2 id="frame-h">全画面で共通の枠</h2></div>
+    <div class="card__body">
+      <div class="frame-shots">
+        <figure><a href="shell.html"><img src="shell-light.png" alt="内部用の画面の枠の見本。左に案件の切り替えと目次、上に現在地と戻り先、中央に課題・宿題の表、右に出典の原文のパネルを開いた状態" width="1440" height="1000"></a><figcaption>内部用の画面（<a href="shell.html">shell.html</a>、課題・宿題で出典を開いた状態）</figcaption></figure>
+        <div class="frame-shots__side">
+          <figure><a href="shell.html#menu"><img src="shell-menu.png" alt="案件の切り替えを開いた状態。今の案件に印、ほかの案件の名前とディレクトリ、別のディレクトリを開く" width="320" height="320"></a><figcaption>案件の切り替えを開いた状態</figcaption></figure>
+          <figure><a href="client.html"><img src="client-light.png" alt="確認専用の画面の枠。見る人の名前、案件の名前、時点と版だけの帯。目次も検索も無い" width="1280" height="560"></a><figcaption>確認専用の画面（<a href="client.html">client.html</a>）</figcaption></figure>
+        </div>
+      </div>
+      <ol class="callouts callouts--frame">
+        <li><span>1</span><span>左の目次: 上に案件の切り替え、中に見る・作業・渡すの組、下に記録の検索と語彙の版。組と画面の並びは仮。WBS の置き場所（問い 1）、課題・宿題・決定事項・関係者を別の画面にするか（問い 3）、組の分け方と件数の札（問い 5）が決まっていない</span></li>
+        <li><span>2</span><span>案件の切り替え: 案件の名前とディレクトリを出し、押すと最近開いた案件と「別のディレクトリを開く」を出す。単一のサーバで複数の案件を扱うかは未決（問い 8）</span></li>
+        <li><span>3</span><span>上の帯は現在地: 案件・組・画面の順。案件の名前を押すと案件ダッシュボードへ戻る</span></li>
+        <li><span>4</span><span>戻り方: 画面・絞り込み・開いた行・原文のパネルはすべて URL に持たせ、ブラウザの戻るで前の状態に戻る。ほかの画面のリンクから来たときだけ、上の帯の右に「（来た画面）に戻る」を出す</span></li>
+        <li><span>5</span><span>出典と検索の結果は、画面を移らず右の原文のパネルに出す。Esc か ×で閉じ、元の行にフォーカスを戻す</span></li>
+        <li><span>6</span><span>一覧から詳細: 行の左の開閉ボタンで、その行の下に詳細をその場で開く。詳細には各項目の値と出典の札、確定の印と根拠を出す。詳細から先の行き先は置かない（個体ごとの頁を作るかは問い 9）</span></li>
+        <li><span>7</span><span>確認専用の画面は内部用の枠を持たない。見る人・案件・時点と版だけの帯にし、目次・検索・出典のリンクを置かない</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="flow-h">
+    <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg><h2 id="flow-h">主な流れ</h2></div>
+    <div class="card__body">
+      <ol class="flow flow--cols">
+        <li><span><b>記録のディレクトリ → 取り込み</b><br><span class="muted">議事録・資料・台帳を置いたディレクトリから、ファイルを選ぶ</span></span></li>
+        <li><span><b>取り込み → 問題解決</b><br><span class="muted">抽出した候補は提案層に入る。確定はしない</span></span></li>
+        <li><span><b>問題解決 → 確定層の断面</b><br><span class="muted">人が根拠を付けて解き、確定する。誰が何を根拠に解いたかが残る</span></span></li>
+        <li><span><b>確定層 → 確認専用</b><br><span class="muted">見る人ごとに別の断面定義で切る。内部用から語を消して作らない</span></span></li>
+        <li><span><b>確定層 → 発行した断面</b><br><span class="muted">今は案件ディレクトリで <code>ontologic view publish</code> を実行し、内部用のダッシュボード全体を語彙の版・断面定義の版とともに記録にする（決定の記録 0031）。確認専用の画面を発行するかは未決</span></span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="screens-h">
+    <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-multi"/></svg><h2 id="screens-h">画面の一覧</h2><span class="count">画面 10、画面でないもの 3</span></div>
+    <div class="table-wrap"><table class="table" aria-labelledby="screens-h"><thead><tr><th>画面</th><th class="col-phase">区分</th><th class="col-layer">層</th><th>中身</th><th class="col-issue">issue</th></tr></thead><tbody><tr><td class="title" data-label="画面">取り込み</td><td class="col-phase" data-label="区分"><span class="phase phase--build">作り込む</span></td><td class="col-layer" data-label="層">提案層へ入れる</td><td data-label="中身">ディレクトリのファイルを選び、語彙の候補を作る。取り込み状況と出典の一覧</td><td class="col-issue" data-label="issue"><span class="issue">#14、#199</span></td></tr><tr><td class="title" data-label="画面">問題解決</td><td class="col-phase" data-label="区分"><span class="phase phase--build">作り込む</span></td><td class="col-layer" data-label="層">提案 → 確定</td><td data-label="中身">名寄せの候補・検算で弾かれた項目・矛盾を、根拠を付けて解く。確定層へ移すゲート</td><td class="col-issue" data-label="issue"><span class="issue">#15、#200</span></td></tr><tr><td class="title" data-label="画面">案件ダッシュボード</td><td class="col-phase" data-label="区分"><span class="phase phase--slice">断面</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">確定した語彙の要約、未確定の提案と未解決の問題の件数。案件を開いたときの画面</td><td class="col-issue" data-label="issue"><span class="issue">#185</span></td></tr><tr><td class="title" data-label="画面">課題・宿題</td><td class="col-phase" data-label="区分"><span class="phase phase--slice">断面</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">誰が、何を、いつまでに。#185 ではダッシュボードの節（問い 3）</td><td class="col-issue" data-label="issue"><span class="issue">#185</span></td></tr><tr><td class="title" data-label="画面">決定事項</td><td class="col-phase" data-label="区分"><span class="phase phase--slice">断面</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">決定・日時・決めた人・根拠。#185 ではダッシュボードの節（問い 3）</td><td class="col-issue" data-label="issue"><span class="issue">#185</span></td></tr><tr><td class="title" data-label="画面">関係者</td><td class="col-phase" data-label="区分"><span class="phase phase--slice">断面</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">人と組織。名前空間つき。#185 ではダッシュボードの節（問い 3）</td><td class="col-issue" data-label="issue"><span class="issue">#185</span></td></tr><tr><td class="title" data-label="画面">確認専用</td><td class="col-phase" data-label="区分"><span class="phase phase--slice">断面</span></td><td class="col-layer" data-label="層">確定層のみ</td><td data-label="中身">見る人ごとに切った読み取りだけの断面。内部用とは別の断面定義と別の枠</td><td class="col-issue" data-label="issue"><span class="issue">#17、#201</span></td></tr><tr><td class="title" data-label="画面">WBS</td><td class="col-phase" data-label="区分"><span class="phase phase--open">未決</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">作業の分解の木。構想書の画面の一覧に無い（問い 1）</td><td class="col-issue" data-label="issue"><span class="issue">#202</span></td></tr><tr><td class="title" data-label="画面">決定エディタ</td><td class="col-phase" data-label="区分"><span class="phase phase--later">フェーズ2</span></td><td class="col-layer" data-label="層">記録 → 提案層</td><td data-label="中身">アジェンダと決定を書く。記録として登録して提案を作り、問題解決のゲートを通す（決定の記録 0038）</td><td class="col-issue" data-label="issue"><span class="issue">—</span></td></tr><tr><td class="title" data-label="画面">標準 PM 画面の拡充</td><td class="col-phase" data-label="区分"><span class="phase phase--later">フェーズ2</span></td><td class="col-layer" data-label="層">確定層</td><td data-label="中身">リスク・スケジュール・変更要求・成果物一覧。断面定義の追加で出る</td><td class="col-issue" data-label="issue"><span class="issue">—</span></td></tr><tr><td class="title" data-label="画面">記録の全文検索</td><td class="col-phase" data-label="区分"><span class="phase phase--cross">横断</span></td><td class="col-layer" data-label="層">記録</td><td data-label="中身">画面ではない。目次の検索から引き、結果は右の原文のパネルに出す（問い 4）</td><td class="col-issue" data-label="issue"><span class="issue">—</span></td></tr><tr><td class="title" data-label="画面">記録（原文と位置）</td><td class="col-phase" data-label="区分"><span class="phase phase--source">記録</span></td><td class="col-layer" data-label="層">記録</td><td data-label="中身">画面ではない。出典の札から右の原文のパネルで開く。全文は /records/&lt;id&gt;（問い 6）</td><td class="col-issue" data-label="issue"><span class="issue">—</span></td></tr><tr><td class="title" data-label="画面">発行した断面</td><td class="col-phase" data-label="区分"><span class="phase phase--source">記録</span></td><td class="col-layer" data-label="層">記録</td><td data-label="中身">画面ではない。今は CLI で内部用のダッシュボード全体を記録にする（決定の記録 0031）</td><td class="col-issue" data-label="issue"><span class="issue">#16</span></td></tr></tbody></table></div>
+  </section>
+
+  <section class="card" aria-labelledby="trans-h">
+    <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg><h2 id="trans-h">遷移の一覧</h2><span class="count">17 本</span></div>
+    <div class="table-wrap"><table class="table" aria-labelledby="trans-h"><thead><tr><th class="col-num col-no">番号</th><th>から</th><th>へ</th><th>きっかけ</th><th>持っていくもの</th></tr></thead><tbody><tr><td class="col-num col-no" data-label="番号">1</td><td data-label="から">記録のディレクトリ</td><td data-label="へ">取り込み</td><td data-label="きっかけ">ファイルを選ぶ</td><td data-label="持っていくもの">選んだファイル</td></tr><tr><td class="col-num col-no" data-label="番号">2</td><td data-label="から">取り込み</td><td data-label="へ">問題解決</td><td data-label="きっかけ">「問題解決画面で確かめる」</td><td data-label="持っていくもの">直前の抽出で入った提案</td></tr><tr><td class="col-num col-no" data-label="番号">3</td><td data-label="から">問題解決</td><td data-label="へ">確定層の断面</td><td data-label="きっかけ">根拠を付けて確定する。どの断面にも次の描画で出る</td><td data-label="持っていくもの">新しい語彙の版</td></tr><tr><td class="col-num col-no" data-label="番号">4</td><td data-label="から">確定層の断面</td><td data-label="へ">確認専用</td><td data-label="きっかけ">見る人を選んで開く</td><td data-label="持っていくもの">見る人（断面定義）</td></tr><tr><td class="col-num col-no" data-label="番号">5</td><td data-label="から">確定層の断面</td><td data-label="へ">発行した断面</td><td data-label="きっかけ">今は CLI の <code>ontologic view publish</code>（決定の記録 0031）</td><td data-label="持っていくもの">内部用のダッシュボード全体、語彙の版、断面定義の版</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">確認専用</td><td data-label="へ">発行した断面</td><td data-label="きっかけ">未決（問い 2）</td><td data-label="持っていくもの">—</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">案件ダッシュボード</td><td data-label="へ">問題解決</td><td data-label="きっかけ">未確定の提案・未解決の問題の件数</td><td data-label="持っていくもの">種別の絞り込みと、戻り先</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">案件ダッシュボード</td><td data-label="へ">課題・宿題・決定事項・関係者</td><td data-label="きっかけ">目次か、節の見出し</td><td data-label="持っていくもの">—</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">案件ダッシュボード</td><td data-label="へ">WBS</td><td data-label="きっかけ">未決（問い 1、#202）</td><td data-label="持っていくもの">—</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">決定エディタ</td><td data-label="へ">提案層</td><td data-label="きっかけ">記録として登録し、提案を作る（決定の記録 0038）。取り込みの画面を通るかは問い 7</td><td data-label="持っていくもの">書いた記録</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">内部用の各画面の出典の札</td><td data-label="へ">記録（原文と位置）</td><td data-label="きっかけ">札を押す。右の原文のパネルで開く</td><td data-label="持っていくもの">記録 ID と位置</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">目次の検索</td><td data-label="へ">記録の全文検索</td><td data-label="きっかけ"><kbd>/</kbd> か、検索を押す。結果は右の原文のパネル</td><td data-label="持っていくもの">検索語</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">記録の全文検索</td><td data-label="へ">記録（原文と位置）</td><td data-label="きっかけ">当たった行を押す</td><td data-label="持っていくもの">記録 ID と位置</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">内部用のどの画面</td><td data-label="へ">案件ダッシュボード</td><td data-label="きっかけ">上の帯の案件の名前</td><td data-label="持っていくもの">—</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">内部用のどの画面</td><td data-label="へ">前の状態</td><td data-label="きっかけ">ブラウザの戻る。ほかの画面のリンクから来たときは上の帯の「戻る」も</td><td data-label="持っていくもの">URL に持たせた画面・絞り込み・開いた行・原文のパネル</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">案件の切り替え</td><td data-label="へ">別の案件の案件ダッシュボード</td><td data-label="きっかけ">目次の上の案件の名前から選ぶ（問い 8）</td><td data-label="持っていくもの">—</td></tr><tr><td class="col-num col-no" data-label="番号">—</td><td data-label="から">確認専用</td><td data-label="へ">内部用の画面</td><td data-label="きっかけ">つながない</td><td data-label="持っていくもの">—</td></tr></tbody></table></div>
+  </section>
+</main>
+
+</body>
+</html>

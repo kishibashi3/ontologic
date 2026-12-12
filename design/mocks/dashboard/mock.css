@@ -301,6 +301,8 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .types__members .list__detail { padding-left: 48px; }
 .types__name { display: grid; min-width: 0; }
 .types__curie { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+/* 略していない IRI は / と # の後（HTML の <wbr>）でだけ折る。収まらない区間に限り語の途中で折る */
+.types__curie--iri { word-break: normal; hyphens: manual; }
 .types__iri { display: none; font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .types__count { font-variant-numeric: tabular-nums; text-align: right; font-weight: var(--font-weight-medium); }
 .types__bar { position: absolute; left: 44px; right: var(--space-inline-lg); bottom: 0; height: 2px; background: var(--color-border-subtle); }

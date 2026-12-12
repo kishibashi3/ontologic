@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use oxigraph::io::{JsonLdProfileSet, RdfFormat};
-use oxigraph::model::vocab::rdf;
+use oxigraph::model::vocab::{rdf, xsd};
 use oxigraph::model::{
     GraphName, GraphNameRef, Literal as OxLiteral, NamedNode, NamedOrBlankNode,
     NamedOrBlankNodeRef, Quad, Term as OxTerm, TermRef,
@@ -22,16 +22,18 @@ use oxigraph::store::Store as OxStore;
 use crate::backend::{
     AppliedChange, Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictKind,
     ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewRecord,
-    Proposal, ProposalDecision, ProposalState, RawIdentityLink, RawSource, RawStoredFact, RawTerm,
-    Record, RecordOrigin, ResolutionRecord,
+    Proposal, ProposalDecision, ProposalState, RawBasis, RawIdentityLink, RawSource,
+    RawSplitRecord, RawStoredFact, RawTerm, Record, RecordOrigin, ResolutionRecord,
 };
 use crate::model::{
     ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
-    Location, Namespace, ProposalId, RecordId, Term, VersionNo, pct,
+    Location, Namespace, ProposalId, RecordId, Source, Term, VersionNo, pct,
 };
 use crate::wire;
 
 const NS: &str = "urn:ontologic:";
+/// 書き出しの語彙。利用者の述語（`NS` の `p:` 以下）と衝突しない名前空間に置く。
+const EXPORT_NS: &str = "urn:ontologic:export#";
 
 type BResult<T> = Result<T, BackendError>;
 
@@ -193,6 +195,7 @@ fn kinds_str(k: &[ChangeKind]) -> String {
             ChangeKind::TypeChange => "type",
             ChangeKind::IdentityClaim => "claim",
             ChangeKind::IdentityRevoke => "revoke",
+            ChangeKind::Split => "split",
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -205,6 +208,7 @@ fn parse_kinds(s: &str) -> Vec<ChangeKind> {
             "type" => Some(ChangeKind::TypeChange),
             "claim" => Some(ChangeKind::IdentityClaim),
             "revoke" => Some(ChangeKind::IdentityRevoke),
+            "split" => Some(ChangeKind::Split),
             _ => None,
         })
         .collect()
@@ -231,6 +235,39 @@ fn fact_key_str(f: &Fact) -> String {
         part(f.source().record().as_str()),
         part(f.source().location().as_str())
     )
+}
+
+/// 読んだ行から事実を作る（登録の確かめは書き込み時に済んでいる）。
+fn fact_of(r: &RawStoredFact) -> BResult<Fact> {
+    let object = match &r.object {
+        RawTerm::Iri(i) => Term::Iri(i.clone()),
+        RawTerm::Plain(v) => Term::Literal(Literal::Plain(v.clone())),
+        RawTerm::Lang { value, lang } => Term::Literal(Literal::Lang {
+            value: value.clone(),
+            lang: lang.clone(),
+        }),
+        RawTerm::Typed { value, datatype } => Term::Literal(Literal::Typed {
+            value: value.clone(),
+            datatype: datatype.clone(),
+        }),
+        RawTerm::NoRecord => Term::NoRecord,
+    };
+    Ok(Fact::new(
+        r.subject.clone(),
+        r.predicate.clone(),
+        object,
+        Source::issue(r.source.record.clone(), r.source.location().map_err(st)?),
+    ))
+}
+
+fn raw_basis_of(b: &Basis) -> RawBasis {
+    match b {
+        Basis::Source(s) => RawBasis::Source(RawSource {
+            record: s.record().clone(),
+            location: s.location().as_str().to_string(),
+        }),
+        Basis::Statement(t) => RawBasis::Statement(t.clone()),
+    }
 }
 
 fn key_node(canonical: &str) -> NamedNode {
@@ -678,6 +715,7 @@ impl OxigraphBackend {
                     .iter()
                     .map(|l| &l.basis)
                     .chain(cs.revokes.iter().map(|r| &r.basis))
+                    .chain(cs.splits.iter().map(|s| &s.basis))
                     .filter_map(|b| match b {
                         Basis::Source(s) => Some(s),
                         Basis::Statement(_) => None,
@@ -794,6 +832,82 @@ impl OxigraphBackend {
             overlay.insert(kn.as_str().to_string(), Some(row.as_str().to_string()));
         }
 
+        // 分解（契約 10）。取り下げと足し直しは上で済んでいる。元の個体に付く有効な行が残らないこと、
+        // 部分が新しい個体であることを、同じ書き込みの中で確かめ、系譜の記録を足す
+        let mut split_seq = self.counter("seq_split")?;
+        for sp in &cs.splits {
+            let x = sp.individual.iri();
+            for p in sp.parts.iter().filter(|p| p.id != sp.individual) {
+                if self.individual_seen_now(&p.id)? {
+                    return Err(BackendError::PartExists(p.id.clone()));
+                }
+            }
+            let kept: HashSet<String> = sp
+                .parts
+                .iter()
+                .filter(|p| p.id == sp.individual)
+                .flat_map(|p| p.facts.iter())
+                .map(|k| fact_key_str(k.fact()))
+                .collect();
+            for ks in &kept {
+                if active(self, &overlay, &key_node(ks))?.is_none() {
+                    return Err(BackendError::NotFound("残す有効な事実".into()));
+                }
+            }
+            let involves =
+                |f: &Fact| *f.subject() == x || matches!(f.object(), Term::Iri(i) if *i == x);
+            let mut remaining = Vec::new();
+            let mut nodes = self.nodes_with("s", x.as_str())?;
+            nodes.extend(self.nodes_with("ov", x.as_str())?);
+            nodes.sort_by_key(|n| tail_num(n.as_str()));
+            nodes.dedup();
+            for n in nodes {
+                let r = self.row(&n)?;
+                if r.retracted.is_some() {
+                    continue;
+                }
+                let f = fact_of(&r)?;
+                if !involves(&f) {
+                    continue;
+                }
+                let ks = fact_key_str(&f);
+                // 同じ書き込みで取り下げる行は、残らない
+                if matches!(overlay.get(key_node(&ks).as_str()), Some(None)) || kept.contains(&ks) {
+                    continue;
+                }
+                remaining.push(f.key());
+            }
+            // 同じ提案で足す行（保存先にまだ無い）も、元の個体に付けない
+            for f in cs.add_facts.iter().filter(|f| involves(f)) {
+                if !kept.contains(&fact_key_str(f)) {
+                    remaining.push(f.key());
+                }
+            }
+            if !remaining.is_empty() {
+                return Err(BackendError::SplitIncomplete(remaining));
+            }
+            split_seq += 1;
+            let sn = node("split", &split_seq.to_string());
+            Self::declare(&mut b, &sn, "Split");
+            Self::set_fresh(&mut b, &sn, "individual", ind_str(&sp.individual));
+            Self::set_fresh(&mut b, &sn, "version", new_version.to_string());
+            Self::set_fresh(&mut b, &sn, "change", change_no.to_string());
+            Self::set_fresh(
+                &mut b,
+                &sn,
+                "parts",
+                sp.parts
+                    .iter()
+                    .map(|p| format!("{}={}", ind_str(&p.id), p.facts.len()))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            Self::set_fresh(&mut b, &sn, "basis", wire::encode_basis(&sp.basis)?);
+            Self::set_fresh(&mut b, &sn, "proposed_by", cs.proposed_by.as_str());
+            Self::set_fresh(&mut b, &sn, "decided_by", cs.decided_by.as_str());
+            Self::set_fresh(&mut b, &sn, "at", cs.at.to_string());
+        }
+
         // 接続の確定（採番は apply が行う）
         let mut new_links = Vec::new();
         for c in &cs.claims {
@@ -855,6 +969,7 @@ impl OxigraphBackend {
         self.set(&mut b, &meta, "seq_change", change_no.to_string())?;
         self.set(&mut b, &meta, "seq_row", row_seq.to_string())?;
         self.set(&mut b, &meta, "seq_link", link_seq.to_string())?;
+        self.set(&mut b, &meta, "seq_split", split_seq.to_string())?;
         self.commit(b)?;
 
         Ok(AppliedChange {
@@ -1102,6 +1217,59 @@ impl OxigraphBackend {
         Ok(out)
     }
 
+    /// 取り下げ済みを含めて、この個体が事実の主語・目的語か接続の端になったことがあるか。
+    fn individual_seen_now(&self, id: &IndividualId) -> BResult<bool> {
+        let x = id.iri();
+        if !self.nodes_with("s", x.as_str())?.is_empty() {
+            return Ok(true);
+        }
+        for n in self.nodes_with("ov", x.as_str())? {
+            if self.get(&n, "ot")?.as_deref() == Some("i") {
+                return Ok(true);
+            }
+        }
+        let s = ind_str(id);
+        Ok(!self.nodes_with("a", &s)?.is_empty() || !self.nodes_with("b", &s)?.is_empty())
+    }
+
+    fn splits_now(&self, since: Option<VersionNo>) -> BResult<Vec<RawSplitRecord>> {
+        let mut out = Vec::new();
+        for n in self.nodes_of("Split")? {
+            let p = self.props(&n)?;
+            let field = |k: &str| -> BResult<&String> {
+                p.get(k)
+                    .ok_or_else(|| BackendError::Storage(format!("分解の記録に {k} が無い")))
+            };
+            let version = VersionNo(num(field("version")?)?);
+            if since.is_some_and(|s| version <= s) {
+                continue;
+            }
+            let parts = field("parts")?
+                .split(',')
+                .filter(|x| !x.is_empty())
+                .map(|x| {
+                    let (i, c) = x
+                        .split_once('=')
+                        .ok_or_else(|| BackendError::Storage("分解の部分が壊れている".into()))?;
+                    Ok((parse_ind(i)?, usize::try_from(num(c)?).map_err(st)?))
+                })
+                .collect::<BResult<Vec<_>>>()?;
+            let actor = |s: &String| ActorId::new(s.clone()).map_err(st);
+            out.push(RawSplitRecord {
+                id: tail_num(n.as_str()),
+                version,
+                change: ChangeId(num(field("change")?)?),
+                individual: parse_ind(field("individual")?)?,
+                parts,
+                basis: wire::decode_raw_basis(field("basis")?)?,
+                proposed_by: actor(field("proposed_by")?)?,
+                decided_by: actor(field("decided_by")?)?,
+                at: num(field("at")?)?,
+            });
+        }
+        Ok(out)
+    }
+
     fn put_conflict_now(&self, c: &NewConflict) -> BResult<ConflictId> {
         let _g = self.lock()?;
         let id = self.counter("seq_conflict")? + 1;
@@ -1199,16 +1367,50 @@ impl OxigraphBackend {
     }
 
     fn export_now(&self, fmt: ExportFormat, at: Option<VersionNo>) -> BResult<Vec<u8>> {
-        // 事実ごとに、出典を名前にしたグラフへ入れる。出典を落とさない。
+        self.export_impl(fmt, at, false)
+    }
+
+    /// 取り下げ済みの行と取り消した接続を含む、履歴の書き出し（#22。版を指定しない書き出しは取り下げ済みを含めない）。
+    fn export_history_now(&self, fmt: ExportFormat) -> BResult<Vec<u8>> {
+        self.export_impl(fmt, None, true)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "書き出しの層ごとの部品を 1 か所で読めるようにする"
+    )]
+    fn export_impl(
+        &self,
+        fmt: ExportFormat,
+        at: Option<VersionNo>,
+        history: bool,
+    ) -> BResult<Vec<u8>> {
+        // 事実ごとに行のノード（`rdf:Statement`。主張を断定しない）を作り、出典のノードを付ける（#22 提案 1）。
+        // 断定の三つ組は、グラフ名で出典を持てる TriG・N-Quads にだけ、出典ごとのグラフに入れる。
+        // 層は型（`ConfirmedFact`・`ProposedFact`）と、グラフを持てる形式では名前つきグラフで区別する（提案 2）。
+        // `owl:sameAs`・`owl:FunctionalProperty` は出さない（規範の核 第 4 項）。
         let out = OxStore::new().map_err(st)?;
         let named = |s: &str| NamedNode::new(s.to_string()).map_err(st);
-        for r in self.rows_where(self.nodes_of("Row")?, at)? {
-            let graph = named(&format!(
-                "{NS}source:{}:{}",
-                pct(r.source.record.as_str()),
-                pct(&r.source.location)
-            ))?;
-            let object: OxTerm = match &r.object {
+        let ont = |s: &str| named(&format!("{EXPORT_NS}{s}"));
+        let int = |n: u64| OxLiteral::new_typed_literal(n.to_string(), xsd::INTEGER);
+        let text = |s: &str| OxLiteral::new_simple_literal(s);
+        let has_graphs = matches!(fmt, ExportFormat::NQuads | ExportFormat::TriG);
+        let layer_graph = |layer: &str| -> BResult<GraphName> {
+            Ok(if has_graphs {
+                GraphName::NamedNode(named(&format!("{NS}layer:{layer}"))?)
+            } else {
+                GraphName::DefaultGraph
+            })
+        };
+        let add = |g: &GraphName, s: &NamedNode, p: NamedNode, o: OxTerm| {
+            out.insert(&Quad::new(s.clone(), p, o, g.clone()))
+                .map_err(st)
+        };
+        let dg = GraphName::DefaultGraph;
+        let confirmed = layer_graph("confirmed")?;
+        let proposed = layer_graph("proposed")?;
+        let term_of = |o: &RawTerm| -> BResult<OxTerm> {
+            Ok(match o {
                 RawTerm::Iri(i) => named(i.as_str())?.into(),
                 RawTerm::Plain(v) => OxLiteral::new_simple_literal(v.clone()).into(),
                 RawTerm::Lang { value, lang } => {
@@ -1219,24 +1421,381 @@ impl OxigraphBackend {
                 RawTerm::Typed { value, datatype } => {
                     OxLiteral::new_typed_literal(value.clone(), named(datatype.as_str())?).into()
                 }
-                RawTerm::NoRecord => named(&format!("{NS}no-record"))?.into(),
+                // 「記録なし」は、専用の印の IRI で出す（空リテラル・省略と区別できる。#22 提案 3）
+                RawTerm::NoRecord => ont("NoRecord")?.into(),
+            })
+        };
+        let raw_of = |t: &Term| -> RawTerm {
+            match t {
+                Term::Iri(i) => RawTerm::Iri(i.clone()),
+                Term::Literal(Literal::Plain(v)) => RawTerm::Plain(v.clone()),
+                Term::Literal(Literal::Lang { value, lang }) => RawTerm::Lang {
+                    value: value.clone(),
+                    lang: lang.clone(),
+                },
+                Term::Literal(Literal::Typed { value, datatype }) => RawTerm::Typed {
+                    value: value.clone(),
+                    datatype: datatype.clone(),
+                },
+                Term::NoRecord => RawTerm::NoRecord,
+            }
+        };
+        // 出典のノード。記録と位置を、事実ごとに持つ
+        let source_node = |g: &GraphName, rec: &str, loc: &str| -> BResult<NamedNode> {
+            let src = named(&format!("{NS}source:{}:{}", pct(rec), pct(loc)))?;
+            add(g, &src, ont("record")?, text(rec).into())?;
+            add(g, &src, ont("location")?, text(loc).into())?;
+            Ok(src)
+        };
+        let basis_of = |g: &GraphName, row: &NamedNode, b: Option<&RawBasis>| -> BResult<()> {
+            match b {
+                Some(RawBasis::Source(s)) => {
+                    let src = source_node(g, s.record.as_str(), &s.location)?;
+                    add(g, row, ont("basis")?, src.into())
+                }
+                Some(RawBasis::Statement(t)) => add(g, row, ont("basis")?, text(t).into()),
+                None => Ok(()),
+            }
+        };
+
+        // 書き出した時点の版（版を指定しなければ、いまの版）。いつの断面かを読み手が知る
+        let doc = named(&format!("{NS}e:export"))?;
+        let current = VersionNo(self.counter("version")?);
+        if let Some(n) = at
+            && n > current
+        {
+            return Err(BackendError::NotFound(format!(
+                "版 {} はまだ無い（いまの版は {}）",
+                n.0, current.0
+            )));
+        }
+        let as_of = at.unwrap_or(current);
+        add(&dg, &doc, rdf::TYPE.into_owned(), ont("Export")?.into())?;
+        add(&dg, &doc, ont("asOfVersion")?, int(as_of.0).into())?;
+        if history {
+            add(
+                &dg,
+                &doc,
+                ont("includesHistory")?,
+                OxLiteral::from(true).into(),
+            )?;
+        }
+        // 型の排他の宣言。同一性は導かない
+        add(
+            &dg,
+            &ont("ConfirmedFact")?,
+            named("http://www.w3.org/2002/07/owl#disjointWith")?,
+            ont("ProposedFact")?.into(),
+        )?;
+
+        let mut nodes = self.nodes_of("Row")?;
+        nodes.sort_by_key(|n| tail_num(n.as_str()));
+        for n in nodes {
+            let r = self.row(&n)?;
+            if !history && !Self::visible(&r, at) {
+                continue;
+            }
+            let object = term_of(&r.object)?;
+            let subject = named(r.subject.as_str())?;
+            let predicate = named(r.predicate.as_str())?;
+            let row = named(&format!("{NS}e:row:{}", tail_num(n.as_str())))?;
+            let src = source_node(&confirmed, r.source.record.as_str(), &r.source.location)?;
+            let g = &confirmed;
+            add(
+                g,
+                &row,
+                rdf::TYPE.into_owned(),
+                rdf::STATEMENT.into_owned().into(),
+            )?;
+            add(
+                g,
+                &row,
+                rdf::TYPE.into_owned(),
+                ont("ConfirmedFact")?.into(),
+            )?;
+            add(g, &row, rdf::SUBJECT.into_owned(), subject.clone().into())?;
+            add(
+                g,
+                &row,
+                rdf::PREDICATE.into_owned(),
+                predicate.clone().into(),
+            )?;
+            add(g, &row, rdf::OBJECT.into_owned(), object.clone())?;
+            add(g, &row, ont("source")?, src.clone().into())?;
+            add(g, &row, ont("introduced")?, int(r.introduced.0).into())?;
+            if let Some(v) = r.retracted.filter(|v| at.is_none_or(|n| *v <= n)) {
+                add(g, &row, ont("retracted")?, int(v.0).into())?;
+            }
+            add(g, &row, ont("change")?, int(r.change.0).into())?;
+            if matches!(r.object, RawTerm::NoRecord) {
+                add(
+                    &dg,
+                    &ont("NoRecord")?,
+                    rdf::TYPE.into_owned(),
+                    ont("NoRecordMarker")?.into(),
+                )?;
+            }
+            // 履歴の書き出しは、どの行も断定しない（取り下げ済みを有効に読ませない）
+            if has_graphs && !history {
+                out.insert(&Quad::new(
+                    subject,
+                    predicate,
+                    object,
+                    GraphName::NamedNode(src),
+                ))
+                .map_err(st)?;
+            }
+        }
+
+        // 接続。`owl:sameAs` にしない（黙った統合の禁止）。履歴では取り消した接続も出す
+        let lf = LinkFilter {
+            individual: None,
+            include_revoked: history,
+        };
+        for l in self.links_now(&lf, at)? {
+            let ln = named(&format!("{NS}e:link:{}", l.id.0))?;
+            let g = &confirmed;
+            add(g, &ln, rdf::TYPE.into_owned(), ont("IdentityLink")?.into())?;
+            add(g, &ln, ont("a")?, named(l.a.iri().as_str())?.into())?;
+            add(g, &ln, ont("b")?, named(l.b.iri().as_str())?.into())?;
+            basis_of(g, &ln, Some(&l.basis))?;
+            add(g, &ln, ont("introduced")?, int(l.introduced.0).into())?;
+            if let Some(v) = l.revoked.filter(|v| at.is_none_or(|n| *v <= n)) {
+                add(g, &ln, ont("revoked")?, int(v.0).into())?;
+            }
+        }
+
+        // 分解の記録（履歴だけ）。系譜は事実ではなく変更の記録なので、事実の型は付けず、断定しない
+        if history {
+            let g = &confirmed;
+            for sp in self.splits_now(None)? {
+                let sn = named(&format!("{NS}e:split:{}", sp.id))?;
+                add(g, &sn, rdf::TYPE.into_owned(), ont("Split")?.into())?;
+                add(
+                    g,
+                    &sn,
+                    ont("individual")?,
+                    named(sp.individual.iri().as_str())?.into(),
+                )?;
+                add(g, &sn, ont("version")?, int(sp.version.0).into())?;
+                add(g, &sn, ont("change")?, int(sp.change.0).into())?;
+                add(
+                    g,
+                    &sn,
+                    ont("proposedBy")?,
+                    text(sp.proposed_by.as_str()).into(),
+                )?;
+                add(
+                    g,
+                    &sn,
+                    ont("decidedBy")?,
+                    text(sp.decided_by.as_str()).into(),
+                )?;
+                basis_of(g, &sn, Some(&sp.basis))?;
+                for (i, (part, moved)) in sp.parts.iter().enumerate() {
+                    let pn = named(&format!("{NS}e:split:{}/part:{i}", sp.id))?;
+                    add(g, &pn, rdf::TYPE.into_owned(), ont("SplitPart")?.into())?;
+                    add(
+                        g,
+                        &pn,
+                        ont("individual")?,
+                        named(part.iri().as_str())?.into(),
+                    )?;
+                    add(g, &pn, ont("moved")?, int(*moved as u64).into())?;
+                    add(g, &sn, ont("part")?, pn.into())?;
+                }
+            }
+        }
+
+        // 提案層。いまの状態の `Open` だけ。提案は版を持たないので、版を指定した書き出しと履歴には出さない。
+        // 断定の三つ組は出さない。確定層の `row:<id>` とは別の IRI にする
+        if at.is_none() && !history {
+            let g = &proposed;
+            // 取り消す事実は、型を `ProposedRetraction` にして対象を指す（断定しない）
+            let retraction = |rn: &NamedNode, f: &Fact| -> BResult<()> {
+                add(
+                    g,
+                    rn,
+                    rdf::TYPE.into_owned(),
+                    ont("ProposedRetraction")?.into(),
+                )?;
+                add(
+                    g,
+                    rn,
+                    ont("targetSubject")?,
+                    named(f.subject().as_str())?.into(),
+                )?;
+                add(
+                    g,
+                    rn,
+                    ont("targetPredicate")?,
+                    named(f.predicate().as_str())?.into(),
+                )?;
+                add(g, rn, ont("targetObject")?, term_of(&raw_of(f.object()))?)
             };
-            out.insert(&Quad::new(
-                named(r.subject.as_str())?,
-                named(r.predicate.as_str())?,
-                object,
-                GraphName::NamedNode(graph),
-            ))
-            .map_err(st)?;
+            for p in self.proposals_now(ProposalState::Open)? {
+                let pn = named(&format!("{NS}e:proposal:{}", p.id.0))?;
+                for (k, c) in p.candidates.iter().enumerate() {
+                    let cn = named(&format!("{NS}e:proposal:{}/c:{k}", p.id.0))?;
+                    let stmt = |cn: &NamedNode, f: &Fact, cls: &str| -> BResult<()> {
+                        let f_obj = term_of(&raw_of(f.object()))?;
+                        add(
+                            g,
+                            cn,
+                            rdf::TYPE.into_owned(),
+                            rdf::STATEMENT.into_owned().into(),
+                        )?;
+                        add(g, cn, rdf::TYPE.into_owned(), ont(cls)?.into())?;
+                        add(
+                            g,
+                            cn,
+                            rdf::SUBJECT.into_owned(),
+                            named(f.subject().as_str())?.into(),
+                        )?;
+                        add(
+                            g,
+                            cn,
+                            rdf::PREDICATE.into_owned(),
+                            named(f.predicate().as_str())?.into(),
+                        )?;
+                        add(g, cn, rdf::OBJECT.into_owned(), f_obj)?;
+                        let src = source_node(
+                            g,
+                            f.source().record().as_str(),
+                            f.source().location().as_str(),
+                        )?;
+                        add(g, cn, ont("source")?, src.into())?;
+                        if matches!(f.object(), Term::NoRecord) {
+                            add(
+                                &dg,
+                                &ont("NoRecord")?,
+                                rdf::TYPE.into_owned(),
+                                ont("NoRecordMarker")?.into(),
+                            )?;
+                        }
+                        Ok(())
+                    };
+                    match c {
+                        Candidate::AddFact(f) => stmt(&cn, f, "ProposedFact")?,
+                        Candidate::ChangeType(t) => {
+                            // `c:{k}` は事実ではなく、型の変更の提案の入れ物。型を付けて、事実のノードと区別する
+                            add(
+                                g,
+                                &cn,
+                                rdf::TYPE.into_owned(),
+                                ont("ProposedTypeChange")?.into(),
+                            )?;
+                            // 追加する事実ごとに別のノード（混ぜると別々の事実の主語・述語・目的語が 1 つの主張になる）
+                            for (j, f) in t.add.iter().enumerate() {
+                                let fnode =
+                                    named(&format!("{NS}e:proposal:{}/c:{k}/f:{j}", p.id.0))?;
+                                stmt(&fnode, f, "ProposedFact")?;
+                                add(g, &fnode, ont("proposal")?, pn.clone().into())?;
+                                add(
+                                    g,
+                                    &fnode,
+                                    ont("proposedBy")?,
+                                    text(p.proposed_by.as_str()).into(),
+                                )?;
+                                add(g, &fnode, ont("proposalState")?, text("Open").into())?;
+                            }
+                            for (j, key) in t.retract.iter().enumerate() {
+                                let rn = named(&format!("{NS}e:proposal:{}/c:{k}/r:{j}", p.id.0))?;
+                                retraction(&rn, key.fact())?;
+                                add(g, &rn, ont("proposal")?, pn.clone().into())?;
+                                add(
+                                    g,
+                                    &rn,
+                                    ont("proposedBy")?,
+                                    text(p.proposed_by.as_str()).into(),
+                                )?;
+                                add(g, &rn, ont("proposalState")?, text("Open").into())?;
+                            }
+                        }
+                        Candidate::Retract { key, .. } => {
+                            retraction(&cn, key.fact())?;
+                        }
+                        // 提案の段階の同一性の主張は、接続にしない（読み取りではつながない）
+                        Candidate::ClaimIdentity { a, b, basis } => {
+                            add(
+                                g,
+                                &cn,
+                                rdf::TYPE.into_owned(),
+                                ont("ProposedIdentityClaim")?.into(),
+                            )?;
+                            add(g, &cn, ont("a")?, named(a.iri().as_str())?.into())?;
+                            add(g, &cn, ont("b")?, named(b.iri().as_str())?.into())?;
+                            basis_of(g, &cn, Some(&raw_basis_of(basis)))?;
+                        }
+                        // 分解の提案。事実の行は断定せず、部分ごとの件数だけを出す
+                        Candidate::Split(sp) => {
+                            add(g, &cn, rdf::TYPE.into_owned(), ont("ProposedSplit")?.into())?;
+                            add(
+                                g,
+                                &cn,
+                                ont("individual")?,
+                                named(sp.individual.iri().as_str())?.into(),
+                            )?;
+                            basis_of(g, &cn, Some(&raw_basis_of(&sp.basis)))?;
+                            for (i, part) in sp.parts.iter().enumerate() {
+                                let pn =
+                                    named(&format!("{NS}e:proposal:{}/c:{k}/part:{i}", p.id.0))?;
+                                add(
+                                    g,
+                                    &pn,
+                                    rdf::TYPE.into_owned(),
+                                    ont("ProposedSplitPart")?.into(),
+                                )?;
+                                add(
+                                    g,
+                                    &pn,
+                                    ont("individual")?,
+                                    named(part.id.iri().as_str())?.into(),
+                                )?;
+                                add(g, &pn, ont("moved")?, int(part.facts.len() as u64).into())?;
+                                add(g, &cn, ont("part")?, pn.into())?;
+                            }
+                        }
+                        Candidate::RevokeIdentity { link, .. } => {
+                            add(
+                                g,
+                                &cn,
+                                rdf::TYPE.into_owned(),
+                                ont("ProposedIdentityRevoke")?.into(),
+                            )?;
+                            add(
+                                g,
+                                &cn,
+                                ont("link")?,
+                                named(&format!("{NS}e:link:{}", link.0))?.into(),
+                            )?;
+                        }
+                    }
+                    add(g, &cn, ont("proposal")?, pn.clone().into())?;
+                    add(
+                        g,
+                        &cn,
+                        ont("proposedBy")?,
+                        text(p.proposed_by.as_str()).into(),
+                    )?;
+                    add(g, &cn, ont("proposalState")?, text("Open").into())?;
+                }
+            }
         }
         let format = match fmt {
             ExportFormat::NQuads => RdfFormat::NQuads,
             ExportFormat::TriG => RdfFormat::TriG,
+            ExportFormat::Turtle => RdfFormat::Turtle,
             ExportFormat::JsonLd => RdfFormat::JsonLd {
                 profile: JsonLdProfileSet::empty(),
             },
         };
-        out.dump_to_writer(format, Vec::new()).map_err(st)
+        if has_graphs {
+            out.dump_to_writer(format, Vec::new()).map_err(st)
+        } else {
+            out.dump_graph_to_writer(GraphNameRef::DefaultGraph, format, Vec::new())
+                .map_err(st)
+        }
     }
 }
 
@@ -1251,6 +1810,10 @@ impl Backend for OxigraphBackend {
 
     async fn record(&self, id: &RecordId) -> BResult<Option<Record>> {
         self.record_now(id)
+    }
+
+    async fn record_exists(&self, id: &RecordId) -> BResult<bool> {
+        self.exists(&node("record", &hex(id.as_str().as_bytes())))
     }
 
     async fn record_origins(&self) -> BResult<Vec<(RecordId, String)>> {
@@ -1322,6 +1885,14 @@ impl Backend for OxigraphBackend {
         self.changes_now(since)
     }
 
+    async fn splits(&self, since: Option<VersionNo>) -> BResult<Vec<RawSplitRecord>> {
+        self.splits_now(since)
+    }
+
+    async fn individual_seen(&self, id: &IndividualId) -> BResult<bool> {
+        self.individual_seen_now(id)
+    }
+
     async fn attach_proposal(&self, id: ConflictId, p: ProposalId) -> BResult<()> {
         self.attach_proposal_now(id, p)
     }
@@ -1354,6 +1925,10 @@ impl Backend for OxigraphBackend {
 
     async fn export(&self, fmt: ExportFormat, at: Option<VersionNo>) -> BResult<Vec<u8>> {
         self.export_now(fmt, at)
+    }
+
+    async fn export_history(&self, fmt: ExportFormat) -> BResult<Vec<u8>> {
+        self.export_history_now(fmt)
     }
 }
 
