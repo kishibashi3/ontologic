@@ -136,7 +136,7 @@
     <div class="is-shared"><dt>名前</dt><dd><span>田中</span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:55"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></dd></div>
     <div class="is-diff"><dt>所属</dt><dd><span><span class="ind"><span class="ind__ns">組織</span><span class="ind__dot">.</span>営業本部</span></span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:3"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:3</span></a></dd></div>
     <div><dt>役職</dt><dd><span><span class="empty-value">記録なし</span></span></dd></div>
-    <div><dt>担当</dt><dd><span>宿題「見積書の改訂版を先方に送る」（提案）</span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:55"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></dd></div>
+    <div><dt>担当</dt><dd><span>宿題「見積書の改訂版を先方に送る」（提案 62 の担当者表記は営業部.田中）</span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:55"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></dd></div>
   </dl>
 </article></div>
     <p class="hint"><span class="shared-note"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>琥珀の行</span>は名前が同じ所、<strong>太字</strong>は値が違う所。</p>
@@ -158,7 +158,7 @@
       <label class="pick"><input type="checkbox"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· &#x27;関係者&#x27;!R4C2</span></a></label>
     </div>
     <label class="label" for="why">説明</label>
-    <textarea class="textarea" id="why">12/1 の組織変更で営業部は営業本部に名前が変わった（定例 12/05 の補足）。担当する宿題も同じ見積の件。</textarea>
+    <textarea class="textarea" id="why">12/1 の組織変更で営業部は営業本部に名前が変わった（定例 12/05 の補足）。取り込みでは、見積書の担当者を旧部署名の営業部.田中と記載している。</textarea>
   </div>
   <div class="actions">
     <span class="grow">解く人 <span class="actor">pmo.山本</span> · 記録に残る: 解いた人・根拠・日時</span>
@@ -203,24 +203,47 @@
   const panel = document.getElementById("source-page");
   const closePanel = panel.querySelector("button");
   const app = panel.closest(".app");
+  const narrow = matchMedia("(max-width: 420px)");
+  const background = [...app.children].filter((child) => child !== panel);
+  const sourceLinks = document.querySelectorAll('[aria-controls="source-page"]');
+  const fullRecord = panel.querySelector(".source-page__foot a");
   let opener;
 
+  function updateModal() {
+    const modal = !panel.hidden && narrow.matches;
+    for (const child of background) child.inert = modal;
+    if (modal) {
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-modal", "true");
+      if (!panel.contains(document.activeElement)) closePanel.focus();
+    } else {
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-modal");
+    }
+  }
+
   function renderSource() {
+    const wasOpen = !panel.hidden;
     const open = new URLSearchParams(location.search).get("source") === "8b71d0aa";
     panel.hidden = !open;
     app.classList.toggle("app--with-source", open);
-    if (!open) opener?.focus();
+    updateModal();
+    if (open && !wasOpen) closePanel.focus();
+    if (!open && wasOpen) (opener ?? sourceLinks[0]).focus();
   }
 
-  function setSource(open) {
+  function dismissSource() {
+    if (history.state?.resolveSourceOpenedHere) {
+      history.back();
+      return;
+    }
     const url = new URL(location.href);
-    if (open) url.searchParams.set("source", "8b71d0aa");
-    else url.searchParams.delete("source");
-    history.pushState(null, "", url);
+    url.searchParams.delete("source");
+    history.replaceState(history.state, "", url);
     renderSource();
   }
 
-  for (const link of document.querySelectorAll('[aria-controls="source-page"]')) {
+  for (const link of sourceLinks) {
     const url = new URL(location.href);
     url.searchParams.set("source", "8b71d0aa");
     link.href = url;
@@ -228,14 +251,28 @@
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       opener = link;
-      setSource(true);
-      closePanel.focus();
+      if (panel.hidden) {
+        history.pushState({ resolveSourceOpenedHere: true }, "", link.href);
+        renderSource();
+      } else {
+        closePanel.focus();
+      }
     });
   }
-  closePanel.addEventListener("click", () => setSource(false));
+  closePanel.addEventListener("click", dismissSource);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !panel.hidden) setSource(false);
+    if (panel.hidden) return;
+    if (event.key === "Escape") {
+      dismissSource();
+    } else if (event.key === "Tab" && narrow.matches) {
+      const boundary = event.shiftKey ? closePanel : fullRecord;
+      if (document.activeElement === boundary) {
+        event.preventDefault();
+        (event.shiftKey ? fullRecord : closePanel).focus();
+      }
+    }
   });
+  narrow.addEventListener("change", updateModal);
   window.addEventListener("popstate", renderSource);
   renderSource();
 </script>

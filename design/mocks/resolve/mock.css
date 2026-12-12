@@ -110,19 +110,6 @@
 .facts .is-diff dd > span:first-child { font-weight: var(--font-weight-bold); }
 .shared-note { display: inline-flex; align-items: center; gap: var(--space-inline-xs); font-size: var(--text-caption); color: var(--color-warning-text); }
 
-/* 原文 */
-.excerpt { border: var(--stroke-hairline) solid var(--color-border-default); border-radius: var(--radius-control); overflow: hidden; }
-.excerpt__head { display: flex; align-items: center; gap: var(--space-inline-sm); flex-wrap: wrap; padding: 0 var(--space-inline-md); min-height: var(--row-default); background: var(--color-bg-subtle); border-bottom: var(--stroke-hairline) solid var(--color-border-default); }
-.excerpt__head .path { font-family: var(--font-mono); font-size: var(--text-small); overflow-wrap: anywhere; }
-.excerpt__head .path__dir { color: var(--color-text-faint); }
-.excerpt__head .spacer { flex: 1; }
-.excerpt ol { font-family: var(--font-mono); font-size: var(--text-small); line-height: 1.7; padding: var(--space-inline-xs) 0; }
-.excerpt li { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
-.excerpt li > span:first-child { text-align: right; padding-right: var(--space-inline-md); color: var(--color-text-faint); font-variant-numeric: tabular-nums; user-select: none; }
-.excerpt li > span:last-child { padding-right: var(--space-inline-md); white-space: pre-wrap; overflow-wrap: anywhere; }
-.excerpt li.is-cited { background: var(--color-accent-bg); box-shadow: inset 3px 0 0 var(--color-accent-fill); }
-.excerpt li.is-cited > span:first-child { color: var(--color-accent-text); font-weight: var(--font-weight-bold); }
-
 /* 解き方の選択と根拠 */
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-inline-sm); border: 0; padding: 0; margin: 0; }
 .choices legend { padding: 0; margin-bottom: var(--space-inline-sm); font-size: var(--text-small); font-weight: var(--font-weight-bold); color: var(--color-text-muted); }
@@ -167,9 +154,11 @@
 .trail__basis q { color: var(--color-text-default); }
 .actor { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-default); background: var(--color-bg-muted); padding: 1px 6px; border-radius: var(--chip-radius); }
 
+.compare .facts > div { grid-template-columns: 56px minmax(0, 1fr); }
+
 /* 狭い画面 */
 @media (max-width: 640px) {
-  .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .facts > div, .compare .facts > div { grid-template-columns: minmax(0, 1fr); }
   .case-head h2 { font-size: var(--text-heading-2); }
 }
 
@@ -181,7 +170,6 @@
 .trail__icon--success { color: var(--color-success-text); }
 .input--inline { display: inline-block; width: 132px; height: var(--row-compact); padding: 0 var(--space-inline-sm); font-variant-numeric: tabular-nums; }
 .facts dd .source { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.compare .facts > div { grid-template-columns: 56px minmax(0, 1fr); }
 
 /* 原文のパネルは全体図の枠を使う。状態の見本は本文内に置く。 */
 .source-page[hidden] { display: none; }
