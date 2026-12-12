@@ -27,10 +27,11 @@ use crate::backend::{
     ResolutionRecord,
 };
 use crate::model::{
-    ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, IndividualId, Iri, LinkId, Literal,
-    Location, Namespace, ProposalId, RecordId, Source, Term, TypeSplitSpec, VersionNo, pct,
+    ActorId, Basis, Candidate, ChangeId, ConflictId, Fact, FactKey, IndividualId, Iri, LinkId,
+    Literal, Location, Namespace, ProposalId, RecordId, Source, Term, TypeSplitSpec, VersionNo,
+    pct,
 };
-use crate::store::{class_evidence, involves};
+use crate::store::{class_evidence, involves, moved_split_fact, validate_type_split};
 use crate::wire;
 
 const NS: &str = "urn:ontologic:";
@@ -732,33 +733,48 @@ impl OxigraphBackend {
             }
         }
 
-        // 前提: 開いた衝突が無いこと（契約 9）。この提案で閉じる衝突は数えない（取り消しが自分の衝突で止まらないように）
-        if !cs.guards.is_empty() {
+        // 型の分解は、この提案で閉じる予定の衝突も検査する。
+        if !cs.type_splits.is_empty() || !cs.guards.is_empty() {
             let closing: Vec<String> = cs
                 .resolve_conflicts
                 .iter()
                 .map(|(c, _)| node("conflict", &c.0.to_string()).as_str().to_string())
                 .collect();
-            let open: Vec<(String, String)> = self
+            let open: Vec<_> = self
                 .nodes_with("status", "open")?
                 .iter()
-                .filter(|n| !closing.iter().any(|c| c == n.as_str()))
                 .map(|n| {
                     Ok((
                         self.get(n, "target")?.unwrap_or_default(),
                         self.get(n, "kind")?.unwrap_or_default(),
+                        closing.iter().any(|c| c == n.as_str()),
                     ))
                 })
                 .collect::<BResult<_>>()?;
+            for sp in &cs.type_splits {
+                let target = ConflictTarget::Type(sp.ty.clone());
+                let t = target_str(&target);
+                if open.iter().any(|(ot, _, _)| *ot == t) {
+                    return Err(BackendError::OpenConflict(target));
+                }
+            }
             for g in &cs.guards {
                 let t = target_str(&g.target);
                 let k = g.kind.as_ref().map(kind_str);
-                if open
-                    .iter()
-                    .any(|(ot, ok)| *ot == t && k.as_ref().is_none_or(|k| k == ok))
-                {
+                if open.iter().any(|(ot, ok, closes)| {
+                    !closes && *ot == t && k.as_ref().is_none_or(|k| k == ok)
+                }) {
                     return Err(BackendError::OpenConflict(g.target.clone()));
                 }
+            }
+        }
+
+        if !cs.type_splits.is_empty() {
+            let added: HashSet<_> = cs.add_facts.iter().collect();
+            let retracted: HashSet<_> = cs.retract_facts.iter().map(|r| &r.key).collect();
+            let predicates: HashSet<_> = cs.add_facts.iter().map(Fact::predicate).collect();
+            for sp in &cs.type_splits {
+                self.validate_type_split_now(sp, &cs.add_facts, &added, &retracted, &predicates)?;
             }
         }
 
@@ -914,7 +930,6 @@ impl OxigraphBackend {
         }
 
         for sp in &cs.type_splits {
-            self.validate_type_split_now(sp, &cs)?;
             split_seq += 1;
             let sn = node("type_split", &split_seq.to_string());
             Self::declare(&mut b, &sn, "TypeSplit");
@@ -1316,7 +1331,15 @@ impl OxigraphBackend {
         Ok(rows)
     }
 
-    fn validate_type_split_now(&self, sp: &TypeSplitSpec, cs: &ChangeSet) -> BResult<()> {
+    fn validate_type_split_now(
+        &self,
+        sp: &TypeSplitSpec,
+        additions: &[Fact],
+        added: &HashSet<&Fact>,
+        retracted: &HashSet<&FactKey>,
+        predicates: &HashSet<&Iri>,
+    ) -> BResult<()> {
+        validate_type_split(sp).map_err(|_| BackendError::InvalidTypeSplit)?;
         let rows = self.rows_involving(&sp.ty)?;
         let active: Vec<_> = rows.iter().filter(|row| row.retracted.is_none()).collect();
         if !active.iter().any(|row| class_evidence(row, &sp.ty)) {
@@ -1328,7 +1351,8 @@ impl OxigraphBackend {
             }
         }
         for part in sp.parts.iter().filter(|p| p.id != sp.ty) {
-            if !self.nodes_with("p", part.id.as_str())?.is_empty()
+            if predicates.contains(&part.id)
+                || !self.nodes_with("p", part.id.as_str())?.is_empty()
                 || !self.rows_involving(&part.id)?.is_empty()
             {
                 return Err(BackendError::TypePartExists(part.id.clone()));
@@ -1337,14 +1361,17 @@ impl OxigraphBackend {
         let mut assigned: HashMap<_, _> = sp
             .parts
             .iter()
-            .flat_map(|part| part.facts.iter().cloned().map(|key| (key, &part.id)))
+            .flat_map(|part| part.facts.iter().map(|key| (key, &part.id)))
             .collect();
-        let retracted: HashSet<_> = cs.retract_facts.iter().map(|r| &r.key).collect();
         let mut missing = Vec::new();
         for row in active {
             let key = fact_of(row)?.key();
             match assigned.remove(&key) {
-                Some(part) if retracted.contains(&key) == (part != &sp.ty) => {}
+                Some(part) if part == &sp.ty && !retracted.contains(&key) => {}
+                Some(part)
+                    if part != &sp.ty
+                        && retracted.contains(&key)
+                        && added.contains(&moved_split_fact(key.fact(), &sp.ty, part)) => {}
                 _ => missing.push(key),
             }
         }
@@ -1355,11 +1382,10 @@ impl OxigraphBackend {
             return Err(BackendError::NotFound("分解に割り当てた有効な事実".into()));
         }
         let retains_original = sp.parts.iter().any(|p| p.id == sp.ty);
-        if cs.add_facts.iter().any(|f| f.predicate() == &sp.ty) {
+        if predicates.contains(&sp.ty) {
             return Err(BackendError::InvalidTypeSplit);
         }
-        let unassigned: Vec<_> = cs
-            .add_facts
+        let unassigned: Vec<_> = additions
             .iter()
             .filter(|f| !retains_original && involves(f, &sp.ty))
             .map(Fact::key)
