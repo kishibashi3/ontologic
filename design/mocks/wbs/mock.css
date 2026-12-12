@@ -87,7 +87,9 @@
 .state-note--ready { border-inline-start-color: var(--color-success-fill); }
 .skeleton { display: block; width: min(42%, 200px); height: 12px; background: var(--color-bg-selected); border-radius: var(--radius-chip); }
 .skeleton + .skeleton { margin-top: var(--space-inline-md); width: min(64%, 280px); }
-@media (max-width: 760px) {
+.work-section { container: work / inline-size; }
+
+@container work (width < 760px) {
   .work-columns { display: none; }
   .work-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));

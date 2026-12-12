@@ -7,6 +7,16 @@ const lines = [...document.querySelectorAll("#source-lines li")];
 const branches = [...document.querySelectorAll(".branch-toggle")];
 const overlay = matchMedia("(max-width: 1100px)");
 let selected = null;
+let returnFocus = null;
+
+function branchChildren(branch) {
+  return document.getElementById(branch.getAttribute("aria-controls"));
+}
+
+function setExpanded(branch, expanded) {
+  branchChildren(branch).hidden = !expanded;
+  branch.setAttribute("aria-expanded", String(expanded));
+}
 
 function renderSource() {
   const previous = selected;
@@ -22,6 +32,9 @@ function renderSource() {
     region.inert = Boolean(selected && overlay.matches);
   }
   if (selected) {
+    for (const branch of branches) {
+      if (branchChildren(branch).contains(selected)) setExpanded(branch, true);
+    }
     document.querySelector("#source-cite").textContent = `引用箇所 · ${line} 行`;
     document.querySelector("#full-record").href = selected.getAttribute("href");
     for (const entry of lines) {
@@ -30,14 +43,17 @@ function renderSource() {
       else entry.removeAttribute("aria-current");
     }
     if (previous !== selected) closeButton.focus({ preventScroll: true });
-  } else if (previous?.getClientRects().length) {
-    previous.focus({ preventScroll: true });
+  } else {
+    (returnFocus ?? previous)?.focus({ preventScroll: true });
+    returnFocus = null;
   }
 }
 
-function closeSource() {
-  if (history.state?.wbsSource) {
-    history.back();
+function closeSource(focusTarget = selected) {
+  returnFocus = focusTarget;
+  const depth = history.state?.wbsSourceDepth;
+  if (depth) {
+    history.go(-depth);
   } else {
     const hash = new URLSearchParams(location.hash.slice(1));
     hash.delete("source");
@@ -49,8 +65,8 @@ function closeSource() {
 for (const branch of branches) {
   branch.addEventListener("click", () => {
     const expanded = branch.getAttribute("aria-expanded") === "true";
-    document.getElementById(branch.getAttribute("aria-controls")).hidden = expanded;
-    branch.setAttribute("aria-expanded", String(!expanded));
+    setExpanded(branch, !expanded);
+    if (expanded && branchChildren(branch).contains(selected)) closeSource(branch);
   });
 }
 for (const reference of references) {
@@ -59,12 +75,12 @@ for (const reference of references) {
     event.preventDefault();
     const hash = new URLSearchParams(location.hash.slice(1));
     hash.set("source", reference.dataset.line);
-    if (selected) history.replaceState(history.state, "", `#${hash}`);
-    else history.pushState({ wbsSource: true }, "", `#${hash}`);
+    const depth = history.state?.wbsSourceDepth ?? (selected ? null : 0);
+    history.pushState({ wbsSourceDepth: depth === null ? null : depth + 1 }, "", `#${hash}`);
     renderSource();
   });
 }
-closeButton.addEventListener("click", closeSource);
+closeButton.addEventListener("click", () => closeSource());
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && selected) closeSource();
 });
