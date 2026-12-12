@@ -175,7 +175,10 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     split_candidates_in_one_proposal(&new().await).await;
     split_part_seen_only_as_object_or_link_end(&new().await).await;
     type_split_moves_rows_and_preserves_versions(&new().await).await;
-    type_split_rejects_invalid_or_incomplete_changes(&new().await).await;
+    type_split_rejects_invalid_or_incomplete_changes(
+        &with_policy(&make, PolicyKind::Propose).await,
+    )
+    .await;
     type_split_rejects_shared_rows(&new().await).await;
     type_split_can_keep_original(&new().await).await;
 }
@@ -2570,7 +2573,7 @@ async fn type_split_moves_rows_and_preserves_versions<B: Backend>(c: &Ctx<B>) {
 }
 
 async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>) {
-    use crate::backend::{ExportFormat::NQuads, RetractFact};
+    use crate::backend::{ExportFormat::NQuads, ResolutionRecord, RetractFact};
 
     let ty = iri("urn:test:class");
     let left = iri("urn:test:left");
@@ -2625,6 +2628,13 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
         (
             vec![
                 Candidate::SplitType(spec.clone()),
+                Candidate::AddFact(iri_fact(&src, f3.subject(), right.as_str(), &left)),
+            ],
+            Error::TypePartExists(right.clone()),
+        ),
+        (
+            vec![
+                Candidate::SplitType(spec.clone()),
                 Candidate::AddFact(f3.clone()),
             ],
             Error::SplitType {
@@ -2651,6 +2661,7 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
     for invalid in [
         type_split_spec(&ty, [(&left, &[&f1]), (&right, &[&f1, &f3])]),
         type_split_spec(&ty, [(&left, &[&f1]), (&right, &[])]),
+        type_split_spec(&ty, [(&left, &[&f1]), (&iri("relative"), &[&f2, &f3])]),
         type_split_spec(&ty, [(&left, &[&f1]), (&iri(CLASS), &[&f2, &f3])]),
         type_split_spec(
             &ty,
@@ -2688,7 +2699,7 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
             .propose(&c.alice, vec![Candidate::SplitType(spec.clone())]),
     )
     .await;
-    let cs = ChangeSet {
+    let mut cs = ChangeSet {
         proposal: id,
         proposed_by: aid("alice"),
         decided_by: aid("bob"),
@@ -2697,32 +2708,90 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
         add_facts: vec![iri_fact(&src, &left, TYPE, &iri(CLASS))],
         retract_facts: vec![RetractFact {
             key: f1.key(),
-            basis: src,
+            basis: src.clone(),
         }],
         claims: vec![],
         revokes: vec![],
         splits: vec![],
-        type_splits: vec![spec],
+        type_splits: vec![spec.clone()],
         resolve_conflicts: vec![],
         guards: vec![],
     };
-    let err = c.store.backend().apply(cs, before).await.err();
+    let err = c.store.backend().apply(cs.clone(), before).await.err();
     assert!(
         matches!(err, Some(BackendError::SplitIncomplete(keys)) if keys.len() == 2 && keys.contains(&f2.key()) && keys.contains(&f3.key()))
     );
+    cs.retract_facts = [&f1, &f2, &f3]
+        .into_iter()
+        .map(|fact| RetractFact {
+            key: fact.key(),
+            basis: src.clone(),
+        })
+        .collect();
+    cs.add_facts.clear();
+    assert!(matches!(
+        c.store.backend().apply(cs.clone(), before).await,
+        Err(BackendError::SplitIncomplete(keys)) if keys.len() == 3
+    ));
+
+    let wrong_source = c.src("r2", "別の出典").await;
+    cs.add_facts = vec![
+        iri_fact(&wrong_source, &left, TYPE, &iri(CLASS)),
+        iri_fact(&src, &right, SUBCLASS, &right),
+        iri_fact(&src, f3.subject(), TYPE, &right),
+    ];
+    assert!(matches!(
+        c.store.backend().apply(cs.clone(), before).await,
+        Err(BackendError::SplitIncomplete(keys)) if keys == vec![f1.key()]
+    ));
+    cs.add_facts[0] = iri_fact(&src, &left, TYPE, &iri(CLASS));
+    let mut relative = cs.clone();
+    relative.type_splits[0].parts[0].id = iri("relative");
+    relative.add_facts[0] = iri_fact(&src, &iri("relative"), TYPE, &iri(CLASS));
+    assert!(matches!(
+        c.store.backend().apply(relative, before).await,
+        Err(BackendError::InvalidTypeSplit)
+    ));
     assert_eq!(amust(c.store.export_history(NQuads)).await, initial);
     assert_eq!(amust(c.store.version()).await, before);
     assert!(amust(c.store.type_splits(None)).await.is_empty());
 
-    amust(c.store.open_conflict(NewConflict {
-        target: ConflictTarget::Type(ty),
+    let conflict = amust(c.store.open_conflict(NewConflict {
+        target: ConflictTarget::Type(ty.clone()),
         kind: ConflictKind::Other("定義を確認中".into()),
-        candidates: vec![],
+        candidates: vec![Candidate::SplitType(spec)],
         basis: vec![stmt("確認中")],
     }))
     .await;
-    ais_err(c.store.confirm(id, &c.approver()), &Error::OpenConflict).await;
+    let open = amust(c.store.conflicts(ConflictStatus::Open)).await;
+    let with_conflict = amust(c.store.export_history(NQuads)).await;
+    let linked = open
+        .iter()
+        .find(|item| item.id == conflict)
+        .and_then(|item| item.pending_proposal)
+        .unwrap_or_else(|| panic!("提案が結び付いていない"));
+    ais_err(c.store.confirm(linked, &c.approver()), &Error::OpenConflict).await;
+    cs.proposal = linked;
+    cs.resolve_conflicts.push((
+        conflict,
+        ResolutionRecord {
+            resolved_by: aid("bob"),
+            proposed_by: Some(amust(c.store.proposal(linked)).await.proposed_by),
+            basis: stmt("提案の確定"),
+            at: 0,
+        },
+    ));
+    assert!(matches!(
+        c.store.backend().apply(cs, before).await,
+        Err(BackendError::OpenConflict(ConflictTarget::Type(target))) if target == ty
+    ));
+    assert_eq!(amust(c.store.conflicts(ConflictStatus::Open)).await, open);
+    assert_eq!(
+        amust(c.store.proposal(linked)).await.state,
+        ProposalState::Open
+    );
     assert_eq!(amust(c.store.version()).await, before);
+    assert_eq!(amust(c.store.export_history(NQuads)).await, with_conflict);
 }
 
 async fn type_split_rejects_shared_rows<B: Backend>(c: &Ctx<B>) {
