@@ -69,6 +69,30 @@ for (const branch of branches) {
     if (expanded && branchChildren(branch).contains(selected)) closeSource(branch);
   });
 }
+function setDetail(button, expanded) {
+  document.getElementById(button.getAttribute("aria-controls")).hidden = !expanded;
+  button.setAttribute("aria-expanded", String(expanded));
+}
+
+for (const button of document.querySelectorAll(".detail-toggle")) {
+  button.addEventListener("click", () => {
+    setDetail(button, button.getAttribute("aria-expanded") === "false");
+  });
+}
+for (const link of document.querySelectorAll(".dependency-link")) {
+  link.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const row = document.getElementById(link.hash.slice(1));
+    for (const branch of branches) {
+      if (branchChildren(branch).contains(row)) setExpanded(branch, true);
+    }
+    const button = row.querySelector(".detail-toggle");
+    setDetail(button, true);
+    button.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "start" });
+  });
+}
 for (const reference of references) {
   reference.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -90,3 +114,5 @@ window.addEventListener("popstate", renderSource);
 const theme = new URLSearchParams(location.hash.slice(1)).get("theme");
 if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
 renderSource();
+
+// @designer [bridge-codex2] (operator-supervised)

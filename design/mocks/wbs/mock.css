@@ -1,5 +1,5 @@
 .work-tree, .work-columns {
-  --work-columns: minmax(0, 1fr) minmax(80px, .26fr) minmax(96px, .27fr) minmax(108px, .30fr);
+  --work-columns: minmax(0, 1fr) minmax(80px, .26fr) minmax(96px, .27fr) minmax(108px, .30fr) 84px;
 }
 .work-tree { list-style: none; }
 .work-columns, .work-row {
@@ -34,6 +34,15 @@
 .work-name, .work-owner, .work-source { overflow-wrap: anywhere; }
 .work-tree ul { --indent: 20px; }
 .work-tree ul ul { --indent: 40px; }
+.work-tree ul > li { position: relative; }
+.work-tree ul > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 calc(var(--space-inline-sm) + var(--indent) - 7px);
+  border-inline-start: 1px solid var(--color-border-strong);
+  pointer-events: none;
+}
 .work-tree ul .work-name::before {
   content: "";
   position: absolute;
@@ -45,7 +54,7 @@
 .work-id, .work-due, .line-no { font-variant-numeric: tabular-nums; }
 .work-id { color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--text-small); }
 .work-due, .work-columns span:nth-child(3) { text-align: right; }
-.work-source, .work-columns span:last-child { padding-inline-start: var(--space-inline-sm); }
+.work-source, .work-columns span:nth-child(4) { padding-inline-start: var(--space-inline-sm); }
 .branch-toggle, .leaf-marker { display: grid; place-items: center; width: 28px; height: 28px; }
 .branch-toggle {
   padding: 0;
@@ -96,7 +105,8 @@
     gap: var(--space-inline-xs) var(--space-inline-sm);
     padding-block: var(--space-inline-xs);
   }
-  .work-name, .work-source { grid-column: 1 / -1; }
+  .work-name { grid-column: 1 / -1; }
+  .detail-toggle { grid-column: 2; }
   .work-name { padding-block: 0; }
   .work-owner, .work-source { padding-inline-start: var(--space-inline-sm); }
   .work-due { padding-inline-end: var(--space-inline-xs); }
@@ -115,3 +125,63 @@
 .project__button { color: var(--color-text-default); }
 .project__button:hover { text-decoration: none; }
 .search-button:disabled { cursor: default; }
+
+.dependency-key {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+.dependency-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-stack-lg);
+  list-style: none;
+}
+.dependency-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-inline-sm);
+  min-height: var(--row-default);
+  padding-block: var(--space-inline-xs);
+  border-bottom: var(--stroke-hairline) solid var(--color-rule-default);
+}
+.dependency-link {
+  color: var(--color-accent-text);
+  overflow-wrap: anywhere;
+}
+.dependency-link .work-id { white-space: nowrap; }
+.dependency-arrow {
+  width: 100%;
+  height: 16px;
+  color: var(--color-accent-text);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.detail-toggle { justify-self: end; height: var(--row-compact); }
+.detail-toggle[aria-expanded="true"] { background: var(--color-bg-selected); }
+.detail-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.work-detail {
+  padding: var(--space-stack-sm) var(--space-stack-md);
+  margin-inline-start: calc(var(--indent, 0px) + var(--space-stack-md));
+  background: var(--color-bg-subtle);
+  border-inline-start: var(--stroke-focus) solid var(--color-border-strong);
+  border-bottom: var(--stroke-hairline) solid var(--color-rule-default);
+}
+.work-detail dl { display: grid; gap: var(--space-inline-xs); margin: 0; }
+.work-detail dl > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: var(--space-inline-sm); }
+.work-detail dt { color: var(--color-text-muted); font-weight: var(--font-weight-bold); }
+.work-detail dd { margin: 0; overflow-wrap: anywhere; }
+.work-row { scroll-margin-top: calc(var(--topbar-height) + var(--row-default) + var(--space-stack-sm)); }
+
+.dependencies { container: dependencies / inline-size; }
+@container dependencies (width < 850px) {
+  .dependency-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container dependencies (width < 440px) {
+  .dependency-list li { grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); }
+}
+
+/* @designer [bridge-codex2] (operator-supervised) */
