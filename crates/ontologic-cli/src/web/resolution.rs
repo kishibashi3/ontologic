@@ -5,6 +5,8 @@ use ontologic_core::{
     model::{Basis, Candidate, Fact, IndividualId, Literal, Source, Term},
 };
 
+use time::OffsetDateTime;
+
 const PAGE: &str = include_str!("../../web/resolution.html");
 
 pub(super) fn page(open: &[Conflict], resolved: &[Conflict]) -> String {
@@ -41,29 +43,13 @@ fn queue(title: &str, conflicts: &[Conflict], empty: &str) -> String {
             conflict.id.0, conflict.id.0
         );
         html.push_str("<h3>候補</h3>");
-        if conflict.candidates.is_empty() {
-            html.push_str("<p>記録なし</p>");
-        } else {
-            html.push_str("<ul>");
-            for candidate in &conflict.candidates {
-                let _ = write!(html, "<li>{}</li>", describe(candidate));
-            }
-            html.push_str("</ul>");
-        }
+        html.push_str(&list(conflict.candidates.iter().map(describe), "記録なし"));
         if let Some(id) = conflict.pending_proposal {
             let _ = write!(html, "<p class=\"proposal\">提案 {}</p>", id.0);
         }
 
         html.push_str("<h3>根拠</h3>");
-        if conflict.basis.is_empty() {
-            html.push_str("<p>記録なし</p>");
-        } else {
-            html.push_str("<ul>");
-            for entry in &conflict.basis {
-                let _ = write!(html, "<li>{}</li>", basis(entry));
-            }
-            html.push_str("</ul>");
-        }
+        html.push_str(&list(conflict.basis.iter().map(basis), "記録なし"));
 
         if let Some(resolution) = &conflict.resolution {
             let proposer = resolution
@@ -72,9 +58,9 @@ fn queue(title: &str, conflicts: &[Conflict], empty: &str) -> String {
                 .map_or_else(|| "記録なし".into(), |actor| escape(actor.as_str()));
             let _ = write!(
                 html,
-                "<h3>解決記録</h3><dl><dt>解いた人</dt><dd>{}</dd><dt>提案者</dt><dd>{proposer}</dd><dt>日時（UNIX 秒）</dt><dd>{}</dd><dt>判断の根拠</dt><dd>{}</dd></dl>",
+                "<h3>解決記録</h3><dl><dt>解いた人</dt><dd>{}</dd><dt>提案者</dt><dd>{proposer}</dd><dt>日時（UTC）</dt><dd>{}</dd><dt>判断の根拠</dt><dd>{}</dd></dl>",
                 escape(resolution.resolved_by.as_str()),
-                resolution.at,
+                resolved_at(resolution.at),
                 basis(&resolution.basis)
             );
         }
@@ -84,6 +70,25 @@ fn queue(title: &str, conflicts: &[Conflict], empty: &str) -> String {
     html
 }
 
+fn resolved_at(seconds: u64) -> String {
+    let date = i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok());
+    date.map_or_else(
+        || format!("表示範囲外（UNIX 秒 {seconds}）"),
+        |date| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                date.year(),
+                u8::from(date.month()),
+                date.day(),
+                date.hour(),
+                date.minute()
+            )
+        },
+    )
+}
+
 fn describe(candidate: &Candidate) -> String {
     match candidate {
         Candidate::AddFact(value) => format!("事実の追加 · {}", fact(value)),
@@ -91,11 +96,11 @@ fn describe(candidate: &Candidate) -> String {
             format!("事実の取り消し · {} · {}", fact(key.fact()), source(basis))
         }
         Candidate::ChangeType(change) => format!(
-            "型の変更 · {} · 追加 {} 件、取り消し {} 件 · {}",
+            "型の変更 · {} · 取り消しの根拠 {}<div>追加{}</div><div>取り消し{}</div>",
             escape(change.type_id.as_str()),
-            change.add.len(),
-            change.retract.len(),
-            source(&change.basis)
+            source(&change.basis),
+            list(change.add.iter().map(fact), "なし"),
+            list(change.retract.iter().map(|key| fact(key.fact())), "なし")
         ),
         Candidate::ClaimIdentity { a, b, basis: entry } => format!(
             "同一と接続する · {} ⇔ {} · {}",
@@ -107,22 +112,54 @@ fn describe(candidate: &Candidate) -> String {
             format!("接続 {} を取り消す · {}", link.0, basis(entry))
         }
         Candidate::Split(spec) => format!(
-            "個体の分解 · {} · {} 個体 · {}",
+            "個体の分解 · {} · {}{}",
             individual(&spec.individual),
-            spec.parts.len(),
-            basis(&spec.basis)
+            basis(&spec.basis),
+            list(
+                spec.parts.iter().map(|part| format!(
+                    "{}{}",
+                    individual(&part.id),
+                    list(part.facts.iter().map(|key| fact(key.fact())), "なし")
+                )),
+                "なし"
+            )
         ),
         Candidate::SplitType(spec) => format!(
-            "型の分解 · {} · {} 型 · {}",
+            "型の分解 · {} · {}{}",
             escape(spec.ty.as_str()),
-            spec.parts.len(),
-            basis(&spec.basis)
+            basis(&spec.basis),
+            list(
+                spec.parts.iter().map(|part| format!(
+                    "{}{}",
+                    escape(part.id.as_str()),
+                    list(part.facts.iter().map(|key| fact(key.fact())), "なし")
+                )),
+                "なし"
+            )
         ),
     }
 }
 
+fn list(items: impl Iterator<Item = String>, empty: &str) -> String {
+    let mut items = items.peekable();
+    if items.peek().is_none() {
+        return format!("<p>{empty}</p>");
+    }
+    let mut html = String::from("<ul>");
+    for item in items {
+        let _ = write!(html, "<li>{item}</li>");
+    }
+    html.push_str("</ul>");
+    html
+}
+
 fn individual(id: &IndividualId) -> String {
-    format!("{}.{}", escape(id.namespace().as_str()), escape(id.local()))
+    format!(
+        "{}.{} <code>{}</code>",
+        escape(id.namespace().as_str()),
+        escape(id.local()),
+        escape(id.iri().as_str())
+    )
 }
 
 fn fact(fact: &Fact) -> String {
@@ -174,4 +211,82 @@ fn escape(value: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ontologic_core::model::{
+        Iri, Location, ModelError, Namespace, RecordId, SplitPart, SplitSpec, TypeChange, TypeId,
+        TypeSplitPart, TypeSplitSpec,
+    };
+
+    #[test]
+    fn individual_display_distinguishes_dotted_names() -> Result<(), ModelError> {
+        let a = IndividualId::new(Namespace::new("A.B")?, "田中")?;
+        let b = IndividualId::new(Namespace::new("A")?, "B.田中")?;
+        assert_ne!(individual(&a), individual(&b));
+        Ok(())
+    }
+
+    #[test]
+    fn candidate_details_show_facts_at_their_destinations() -> Result<(), ModelError> {
+        let new_source = Source::issue(RecordId::new("new-record")?, Location::new("L1")?);
+        let old_source = Source::issue(RecordId::new("old-record")?, Location::new("L2")?);
+        let type_id = TypeId::new("fixture")?;
+        let ty = type_id.iri();
+        let predicate = Iri::new("urn:fixture:attribute")?;
+        let new = Fact::new(
+            ty.clone(),
+            predicate.clone(),
+            Term::Literal(Literal::Plain("<new>".into())),
+            new_source,
+        );
+        let old = Fact::new(
+            ty.clone(),
+            predicate,
+            Term::Literal(Literal::Plain("old".into())),
+            old_source.clone(),
+        );
+        let change = describe(&Candidate::ChangeType(TypeChange {
+            type_id,
+            add: vec![new.clone()],
+            retract: vec![old.key()],
+            basis: old_source,
+        }));
+        assert!(change.contains(&format!("追加<ul><li>{}", fact(&new))));
+        assert!(change.contains(&format!("取り消し<ul><li>{}", fact(&old))));
+        assert!(change.contains("&lt;new&gt;"));
+        assert!(change.contains("/records/new-record"));
+        assert!(change.contains("/records/old-record"));
+
+        let id = IndividualId::new(Namespace::new("fixture")?, "part")?;
+        let split = describe(&Candidate::Split(SplitSpec {
+            individual: id.clone(),
+            parts: vec![SplitPart {
+                id: id.clone(),
+                facts: vec![new.key()],
+            }],
+            basis: Basis::statement("fixture")?,
+        }));
+        assert!(split.contains(&format!("<li>{}<ul><li>{}", individual(&id), fact(&new))));
+
+        let part = Iri::new("urn:fixture:type-part")?;
+        let split_type = describe(&Candidate::SplitType(TypeSplitSpec {
+            ty,
+            parts: vec![TypeSplitPart {
+                id: part.clone(),
+                facts: vec![old.key()],
+            }],
+            basis: Basis::statement("fixture")?,
+        }));
+        assert!(split_type.contains(&format!("<li>{}<ul><li>{}", part.as_str(), fact(&old))));
+        Ok(())
+    }
+
+    #[test]
+    fn resolution_timestamp_uses_utc_minutes() {
+        assert_eq!(resolved_at(951_827_696), "2000-02-29 12:34");
+        assert!(resolved_at(u64::MAX).contains("表示範囲外"));
+    }
 }
