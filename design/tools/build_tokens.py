@@ -197,6 +197,7 @@ PAIRS = [
     ("proposal.text", "bg.hover", 4.5, "提案の文字（ホバー中の行）"),
     ("proposal.line", "bg.surface", 3.0, "提案の点線"),
     ("text.default", "accent.bg", 4.5, "選んだ行・引いた原文の行の文字"),
+    ("text.default", "warning.bg", 4.5, "名前が同じ行の文字（問題解決）"),
     ("warning.text", "bg.surface", 4.5, "注意の文字（地の上）"),
     ("danger.text", "bg.surface", 4.5, "エラーの文字（地の上）"),
     ("success.text", "bg.surface", 4.5, "成功の文字（地の上）"),

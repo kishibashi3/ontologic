@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>問題解決 — モック</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="mock.css">
+  <script>
+    // モック専用: URL の #dark / #light で配色を固定する（撮影用）。実装には持ち込まない。
+    const theme = location.hash.slice(1);
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  </script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.5" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="2.5" fill="currentColor" stroke="none"/><circle cx="8" cy="15" r="2.5" fill="currentColor" stroke="none"/><path d="M5 5 15 7 8 15Z" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-source" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75M6 8h4.25M6 10.75h4.25"/></symbol>
+  <symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 1.75 15 14H1Z"/><path d="M8 6v3.5M8 11.75v.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v3.75M8 11v.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.6-2.9 2.6-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></symbol>
+  <symbol id="i-org" viewBox="0 0 16 16"><path d="M2.5 14V3.5l6-1.75V14M8.5 6h5v8M1.5 14h13M5 6v.01M5 8.5v.01M5 11v.01M11 8.5v.01M11 11v.01"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-task" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 16 16"><path d="M3.5 14.25V2h8.25l-1.75 3 1.75 3H3.5"/></symbol>
+  <symbol id="i-types" viewBox="0 0 16 16"><path d="m8 1.75 6.25 3.25L8 8.25 1.75 5Z"/><path d="m1.75 8 6.25 3.25L14.25 8M1.75 11 8 14.25 14.25 11"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 16 16"><path d="M5 3.5h8.5M5 8h8.5M5 12.5h8.5M2.25 3.5v.01M2.25 8v.01M2.25 12.5v.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.75 3.75h4.5l1.5 1.75h6.5v7.75H1.75Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75"/></symbol>
+  <symbol id="i-run" viewBox="0 0 16 16"><path d="M8 1.75v2.5M8 11.75v2.5M1.75 8h2.5M11.75 8h2.5M3.6 3.6l1.75 1.75M10.65 10.65l1.75 1.75M3.6 12.4l1.75-1.75M10.65 5.35l1.75-1.75"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/></symbol>
+  <symbol id="i-block" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m3.6 3.6 8.8 8.8"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M2.75 8h10.5M9 3.75 13.25 8 9 12.25"/></symbol>
+  <symbol id="i-gate" viewBox="0 0 16 16"><path d="M2.25 14V3.25h11.5V14M2.25 7h11.5M8 7v7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2.1-2.1a2.75 2.75 0 0 0-3.9-3.9l-.85.85M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2.1 2.1a2.75 2.75 0 0 0 3.9 3.9l.85-.85"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 16 16"><path d="M9.75 3.4a2.75 2.75 0 0 1 3 4.45l-1.6 1.6M6.25 12.6a2.75 2.75 0 0 1-3-4.45l1.6-1.6M2 2l12 12"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.25 3 2.25 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.75 6.5-4.75S14.5 8 14.5 8s-2.4 4.75-6.5 4.75S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7.25" rx="1.5"/><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 16 16"><path d="M3 2.25v11.5M3 5h4.5M3 10.5h4.5"/><rect x="8.5" y="3" width="5.25" height="4" rx="1"/><rect x="8.5" y="8.5" width="5.25" height="4" rx="1"/></symbol>
+  <symbol id="i-split" viewBox="0 0 16 16"><path d="M8 14V8M8 8 3.5 3.5M8 8l4.5-4.5M3.5 6.5v-3h3M12.5 6.5v-3h-3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+
+
+</svg>
+<div class="app">
+<nav class="rail" aria-label="目次">
+  <div class="project">
+    <button class="project__button" type="button" aria-expanded="false" aria-controls="projects">
+      <span class="project__name">基幹システム更新</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+      <span class="project__path">~/案件/基幹システム更新</span>
+    </button>
+    <ul class="menu" id="projects" hidden>
+      <li><a href="#" aria-current="true"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>基幹システム更新</span><span class="menu__sub">~/案件/基幹システム更新</span></a></li>
+      <li><a href="#"><span></span><span>物流センター移転</span><span class="menu__sub">~/案件/物流センター移転</span></a></li>
+      <li><a href="#"><span></span><span>人事制度の改定支援</span><span class="menu__sub">~/案件/人事制度の改定支援</span></a></li>
+      <li><hr></li>
+      <li><button type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>別のディレクトリを開く</span></button></li>
+    </ul>
+  </div>
+  <div class="toc"><section class="toc__group" aria-labelledby="g-見る"><h2 id="g-見る">見る</h2><ul><li><a href="../dashboard/index.html"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><span>案件ダッシュボード</span></a></li><li><a href="../overview/index.html"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg><span>課題・宿題</span><span class="count count--quiet">6</span></a></li><li><a href="../overview/index.html"><svg class="icon" aria-hidden="true"><use href="#i-decision"/></svg><span>決定事項</span><span class="count count--quiet">4</span></a></li><li><a href="../overview/index.html"><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><span>関係者</span><span class="count count--quiet">9</span></a></li><li><a href="../wbs/index.html"><svg class="icon" aria-hidden="true"><use href="#i-tree"/></svg><span>WBS</span></a></li></ul></section><section class="toc__group" aria-labelledby="g-作業"><h2 id="g-作業">作業</h2><ul><li><a href="../ingest/index.html"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>取り込み</span></a></li><li><a href="../resolve/index.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-gate"/></svg><span>問題解決</span><span class="count"><span class="visually-hidden">未解決 </span>3<span class="visually-hidden"> 件</span></span></a></li></ul></section><section class="toc__group" aria-labelledby="g-渡す"><h2 id="g-渡す">渡す</h2><ul><li><a href="../overview/client.html"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>確認専用</span></a></li></ul></section></div>
+  <div class="rail__foot">
+    <button class="search-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>記録を検索<kbd>/</kbd></button>
+    <p class="ledger-version"><span>語彙の版</span><strong>128</strong></p>
+  </div>
+</nav>
+<div class="main">
+<header class="crumbs">
+  <nav aria-label="いまの場所"><ol><li><a href="../dashboard/index.html">基幹システム更新</a></li><li>作業</li><li aria-current="page">問題解決</li></ol></nav>
+  <span class="spacer"></span>
+  <a class="back" href="../ingest/index.html#candidates" hidden>取り込みに戻る</a>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <h1>問題解決</h1>
+    <p>AI の提案と検算で弾かれたものを、人が根拠を付けて解き、確定層へ移す</p>
+  </div>
+  <div class="workbench">
+    <section class="card queue" aria-labelledby="queue-h">
+  <div class="card__head"><svg class="icon" aria-hidden="true"><use href="#i-gate"/></svg><h2 id="queue-h">キュー</h2><span class="count">19 件</span></div>
+  <div class="filters" role="group" aria-label="種別で絞る">
+    <button class="filter" type="button" aria-pressed="true">すべて <span class="num">19</span></button>
+    <button class="filter" type="button" aria-pressed="false">名寄せ <span class="num">3</span></button>
+    <button class="filter" type="button" aria-pressed="false">型の不適合 <span class="num">2</span></button>
+    <button class="filter" type="button" aria-pressed="false">出典の矛盾 <span class="num">2</span></button>
+    <button class="filter" type="button" aria-pressed="false">提案 <span class="num">12</span></button>
+    <button class="filter" type="button" aria-pressed="false">解決済み</button>
+  </div>
+  <div class="subhead"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>衝突 <span class="num">7</span> 件</div>
+  <ul class="qlist" aria-label="衝突">
+    <li><button class="qitem" type="button" aria-current="true"><span class="qitem__icon qitem__icon--identity"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span><span class="qitem__title"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span> と <span class="ind"><span class="ind__ns">営業本部</span><span class="ind__dot">.</span>田中</span></span><span class="qitem__meta">41</span><span class="qitem__kind">名寄せ · 名前が同じ「田中」</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--identity"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span><span class="qitem__title"><span class="ind"><span class="ind__ns">A社</span><span class="ind__dot">.</span>鈴木</span> と <span class="ind"><span class="ind__ns">情報システム部</span><span class="ind__dot">.</span>鈴木</span></span><span class="qitem__meta">40</span><span class="qitem__kind">名寄せ · 名前が同じ「鈴木」</span><span class="qitem__flag"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-undo"/></svg>前に別とした組</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--identity"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span><span class="qitem__title"><span class="ind"><span class="ind__ns">業務部</span><span class="ind__dot">.</span>高橋</span> と <span class="ind"><span class="ind__ns">業務部</span><span class="ind__dot">.</span>髙橋</span></span><span class="qitem__meta">39</span><span class="qitem__kind">名寄せ · 正規化で同じ「高橋」</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--type"><svg class="icon" aria-hidden="true"><use href="#i-error"/></svg></span><span class="qitem__title">宿題「テスト環境の申請書を提出する」</span><span class="qitem__meta">38</span><span class="qitem__kind">型の不適合 · 期限が日付でない</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--type"><svg class="icon" aria-hidden="true"><use href="#i-error"/></svg></span><span class="qitem__title">決定「帳票は PDF に統一する」</span><span class="qitem__meta">37</span><span class="qitem__kind">型の不適合 · 決めた人が人でない</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--contra"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg></span><span class="qitem__title">課題「移行データの文字コード」の期限</span><span class="qitem__meta">36</span><span class="qitem__kind">出典の矛盾 · 2026-12-17 と 2026-12-20</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--contra"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg></span><span class="qitem__title">関係者「A社.鈴木」の所属</span><span class="qitem__meta">35</span><span class="qitem__kind">出典の矛盾 · 議事録と関係者一覧で違う</span></button></li>
+  </ul>
+  <div class="subhead"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-pending"/></svg>確定を待つ提案 <span class="num">12</span> 件</div>
+  <ul class="qlist" aria-label="確定を待つ提案">
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--proposal"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg></span><span class="qitem__title">移行データの文字コードを確認する</span><span class="qitem__meta">63</span><span class="qitem__kind">提案 · 課題 · rule:issue-lines</span></button></li>
+    <li><button class="qitem" type="button"><span class="qitem__icon qitem__icon--proposal"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg></span><span class="qitem__title">見積書の改訂版を先方に送る</span><span class="qitem__meta">62</span><span class="qitem__kind">提案 · 宿題 · rule:issue-lines</span></button></li>
+  </ul>
+  <div class="queue__foot"><span class="hint">ほかに提案 10 件。下へ送ると続きを出す</span></div>
+</section>
+    <section class="card" aria-labelledby="case-h">
+  <div class="case-head">
+    <div class="case-head__top"><span class="kind-tag"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-link"/></svg>名寄せ</span><span class="id">衝突 41 · 開いている</span></div>
+    <h2 id="case-h"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span> と <span class="ind"><span class="ind__ns">営業本部</span><span class="ind__dot">.</span>田中</span> は同じ人か</h2>
+    <p>名前が同じ個体の組。営業部.田中 は確定層、営業本部.田中 は提案層にある。同じ人なら根拠を付けて接続し、違う人なら別とする。</p>
+  </div>
+  <section class="section" aria-labelledby="cmp-h">
+    <h3 class="section__title" id="cmp-h"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-eye"/></svg>比べる個体</h3>
+    <div class="compare"><article class="entity" aria-labelledby="ea">
+  <div class="entity__head">
+    <div class="entity__name" id="ea"><span class="ind"><span class="ind__ns">営業部</span><span class="ind__dot">.</span>田中</span><span class="layer layer--confirmed"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check"/></svg>確定</span></div>
+    <span class="entity__side">urn:ontologic:ind:%E5%96%B6%E6%A5%AD%E9%83%A8:%E7%94%B0%E4%B8%AD</span>
+  </div>
+  <dl class="facts">
+    <div class="is-shared"><dt>名前</dt><dd><span>田中</span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の &#x27;関係者&#x27;!R4C1"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· &#x27;関係者&#x27;!R4C1</span></a></dd></div>
+    <div class="is-diff"><dt>所属</dt><dd><span><span class="ind"><span class="ind__ns">組織</span><span class="ind__dot">.</span>営業部</span></span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の &#x27;関係者&#x27;!R4C2"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· &#x27;関係者&#x27;!R4C2</span></a></dd></div>
+    <div><dt>役職</dt><dd><span>課長</span><a class="source" href="/records/5d2e9f01" title="記録 5d2e9f01aa63… の &#x27;関係者&#x27;!R4C3"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· &#x27;関係者&#x27;!R4C3</span></a></dd></div>
+    <div><dt>担当</dt><dd><span>宿題 3 件（確定）</span><a class="source" href="/records/3f9a2c1e" title="記録 3f9a2c1e04b7… の line:12"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>3f9a2c1e<span class="source__loc">· line:12</span></a></dd></div>
+  </dl>
+</article><article class="entity entity--proposed" aria-labelledby="eb">
+  <div class="entity__head">
+    <div class="entity__name" id="eb"><span class="ind"><span class="ind__ns">営業本部</span><span class="ind__dot">.</span>田中</span><span class="layer layer--proposed"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-pending"/></svg>提案</span></div>
+    <span class="entity__side">提案 62 · rule:issue-lines</span>
+  </div>
+  <dl class="facts">
+    <div class="is-shared"><dt>名前</dt><dd><span>田中</span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:55"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></dd></div>
+    <div class="is-diff"><dt>所属</dt><dd><span><span class="ind"><span class="ind__ns">組織</span><span class="ind__dot">.</span>営業本部</span></span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:3"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:3</span></a></dd></div>
+    <div><dt>役職</dt><dd><span><span class="empty-value">記録なし</span></span></dd></div>
+    <div><dt>担当</dt><dd><span>宿題「見積書の改訂版を先方に送る」（提案 62 の担当者表記は営業部.田中）</span><a class="source" href="?source=8b71d0aa" aria-controls="source-page" title="記録 8b71d0aa9f3e… の line:55"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></dd></div>
+  </dl>
+</article></div>
+    <p class="hint"><span class="shared-note"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>琥珀の行</span>は名前が同じ所、<strong>太字</strong>は値が違う所。</p>
+  </section>
+  <form class="section" aria-labelledby="decide-h" onsubmit="return false">
+  <h3 class="section__title" id="decide-h"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-gate"/></svg>解き方と根拠</h3>
+  <p class="rule"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg><span>名前が同じことは、同一の根拠になりません。同一と接続するときは、同一と言える根拠を付けてください。接続はあとで取り消せます。個体は統合しません。</span></p>
+  <fieldset class="choices">
+    <legend>解き方</legend>
+    <label class="choice"><input type="radio" name="how" checked><span class="choice__title"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-link"/></svg>同一と接続する</span><span class="choice__desc">両方の個体を残したまま、根拠つきの接続を作る。提案 62 は確定層へ移る</span></label>
+    <label class="choice"><input type="radio" name="how"><span class="choice__title"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-split"/></svg>別とする</span><span class="choice__desc">接続を作らない。同じ組が次に出たとき「前に別とした組」と出る</span></label>
+    <label class="choice"><input type="radio" name="how" disabled aria-describedby="revoke-why"><span class="choice__title"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-unlink"/></svg>取り消す</span><span class="choice__desc" id="revoke-why">この組にはまだ接続がないため、取り消せません</span></label>
+  </fieldset>
+  <div class="basis">
+    <span class="label">根拠（出典か説明のどちらかが要る）</span>
+    <div class="basis__sources" role="group" aria-label="根拠にする出典">
+      <label class="pick"><input type="checkbox" checked><a class="source" href="?source=8b71d0aa" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:57</span></a></label>
+      <label class="pick"><input type="checkbox"><a class="source" href="?source=8b71d0aa" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:3</span></a></label>
+      <label class="pick"><input type="checkbox"><a class="source" href="/records/5d2e9f01"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>5d2e9f01<span class="source__loc">· &#x27;関係者&#x27;!R4C2</span></a></label>
+    </div>
+    <label class="label" for="why">説明</label>
+    <textarea class="textarea" id="why">12/1 の組織変更で営業部は営業本部に名前が変わった（定例 12/05 の補足）。取り込みでは、見積書の担当者を旧部署名の営業部.田中と記載している。</textarea>
+  </div>
+  <div class="actions">
+    <span class="grow">解く人 <span class="actor">pmo.山本</span> · 記録に残る: 解いた人・根拠・日時</span>
+    <button class="button" type="button">あとで</button>
+    <button class="button button--primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>根拠を付けて接続する</button>
+  </div>
+</form>
+  <section class="section" aria-labelledby="trail-h">
+  <h3 class="section__title" id="trail-h"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-undo"/></svg>この組の記録</h3>
+  <ol class="trail">
+    <li><span class="trail__icon"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg></span><span class="trail__line"><span class="trail__when">2026-12-11 18:20</span>衝突 41 を出した<span class="actor">rule:identity-candidates</span></span><span class="trail__basis">根拠: 正規化した名前が同じ「田中」</span></li>
+    <li><span class="trail__icon"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-pending"/></svg></span><span class="trail__line"><span class="trail__when">2026-12-11 18:20</span>個体 <span class="ind"><span class="ind__ns">営業本部</span><span class="ind__dot">.</span>田中</span> を提案した<span class="actor">rule:issue-lines</span></span><span class="trail__basis">出典 <a class="source" href="?source=8b71d0aa" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>8b71d0aa<span class="source__loc">· line:55</span></a></span></li>
+  </ol>
+  <p class="hint">解くと、解いた人・根拠・日時がここと案件の記録に加わります。</p>
+</section>
+</section>
+  </div>
+</main>
+</div>
+<aside class="source-page" id="source-page" aria-labelledby="source-title" hidden>
+  <div class="source-page__head">
+    <span class="source-page__kicker">原文</span>
+    <h2 class="source-page__title" id="source-title">議事録/2026-12-05_定例.md</h2>
+    <button class="button button--quiet button--icon source-page__close" type="button" aria-label="原文のパネルを閉じる"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <p class="source-page__meta"><span class="ok">現行の版</span><span>記録 <span class="id">8b71d0aa9f3e</span></span></p>
+  </div>
+  <p class="source-page__cites"><span class="muted">引いている行</span><strong>3 行</strong><strong>55 行</strong><strong>57 行</strong></p>
+  <div><ol class="lines" aria-label="原文 8b71d0aa の line:1〜5"><li><span>1</span><span># 定例会議 2026-12-05</span></li><li><span>2</span><span></span></li><li class="is-cited"><span>3</span><span>出席: 営業本部 田中、情報システム部 佐藤、業務部 高橋、PMO 山本</span></li><li><span>4</span><span>欠席: A社 鈴木</span></li><li><span>5</span><span></span></li></ol>
+<ol class="lines" aria-label="原文 8b71d0aa の line:53〜57"><li><span>53</span><span>## 見積</span></li><li><span>54</span><span></span></li><li class="is-cited"><span>55</span><span>宿題: 見積書の改訂版を先方に送る（田中）</span></li><li><span>56</span><span>期限: 2026-12-18</span></li><li class="is-cited"><span>57</span><span>補足: 12/1 の組織変更で営業部は営業本部に名前が変わった。</span></li></ol></div>
+  <div class="source-page__foot"><a href="/records/8b71d0aa">全文を開く</a></div>
+</aside>
+</div>
+
+<script>
+  const project = document.querySelector(".project__button");
+  const projects = document.getElementById("projects");
+  project.addEventListener("click", () => {
+    projects.hidden = !projects.hidden;
+    project.setAttribute("aria-expanded", String(!projects.hidden));
+  });
+  document.querySelector(".back").hidden = new URLSearchParams(location.search).get("from") !== "ingest";
+  const panel = document.getElementById("source-page");
+  const closePanel = panel.querySelector("button");
+  const app = panel.closest(".app");
+  const narrow = matchMedia("(max-width: 420px)");
+  const background = [...app.children].filter((child) => child !== panel);
+  const sourceLinks = document.querySelectorAll('[aria-controls="source-page"]');
+  const fullRecord = panel.querySelector(".source-page__foot a");
+  let opener;
+
+  function updateModal() {
+    const modal = !panel.hidden && narrow.matches;
+    for (const child of background) child.inert = modal;
+    if (modal) {
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-modal", "true");
+      if (!panel.contains(document.activeElement)) closePanel.focus();
+    } else {
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-modal");
+    }
+  }
+
+  function renderSource() {
+    const wasOpen = !panel.hidden;
+    const open = new URLSearchParams(location.search).get("source") === "8b71d0aa";
+    panel.hidden = !open;
+    app.classList.toggle("app--with-source", open);
+    updateModal();
+    if (open && !wasOpen) closePanel.focus();
+    if (!open && wasOpen) (opener ?? sourceLinks[0]).focus();
+  }
+
+  function dismissSource() {
+    if (history.state?.resolveSourceOpenedHere) {
+      history.back();
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete("source");
+    history.replaceState(history.state, "", url);
+    renderSource();
+  }
+
+  for (const link of sourceLinks) {
+    const url = new URL(location.href);
+    url.searchParams.set("source", "8b71d0aa");
+    link.href = url;
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      opener = link;
+      if (panel.hidden) {
+        history.pushState({ resolveSourceOpenedHere: true }, "", link.href);
+        renderSource();
+      } else {
+        closePanel.focus();
+      }
+    });
+  }
+  closePanel.addEventListener("click", dismissSource);
+  document.addEventListener("keydown", (event) => {
+    if (panel.hidden) return;
+    if (event.key === "Escape") {
+      dismissSource();
+    } else if (event.key === "Tab" && narrow.matches) {
+      const boundary = event.shiftKey ? closePanel : fullRecord;
+      if (document.activeElement === boundary) {
+        event.preventDefault();
+        (event.shiftKey ? fullRecord : closePanel).focus();
+      }
+    }
+  });
+  narrow.addEventListener("change", updateModal);
+  window.addEventListener("popstate", renderSource);
+  renderSource();
+</script>
+</body>
+</html>
