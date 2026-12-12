@@ -2780,7 +2780,12 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
     assert_eq!(amust(c.store.version()).await, before);
     assert!(amust(c.store.type_splits(None)).await.is_empty());
 
-    assert_eq!(amust(c.store.proposal(id)).await.state, ProposalState::Open);
+    assert_eq!(
+        amust(c.store.backend().proposal(id))
+            .await
+            .map(|proposal| proposal.state),
+        Some(ProposalState::Open)
+    );
 
     let conflict = amust(c.store.open_conflict(NewConflict {
         target: ConflictTarget::Type(ty.clone()),
@@ -2802,7 +2807,9 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
         conflict,
         ResolutionRecord {
             resolved_by: aid("bob"),
-            proposed_by: Some(amust(c.store.proposal(linked)).await.proposed_by),
+            proposed_by: amust(c.store.backend().proposal(linked))
+                .await
+                .map(|proposal| proposal.proposed_by),
             basis: stmt("提案の確定"),
             at: 0,
         },
@@ -2813,8 +2820,10 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
     ));
     assert_eq!(amust(c.store.conflicts(ConflictStatus::Open)).await, open);
     assert_eq!(
-        amust(c.store.proposal(linked)).await.state,
-        ProposalState::Open
+        amust(c.store.backend().proposal(linked))
+            .await
+            .map(|proposal| proposal.state),
+        Some(ProposalState::Open)
     );
     assert_eq!(amust(c.store.version()).await, before);
     assert_eq!(amust(c.store.export_history(NQuads)).await, with_conflict);
