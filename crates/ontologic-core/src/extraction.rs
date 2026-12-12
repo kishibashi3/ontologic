@@ -144,6 +144,7 @@ impl fmt::Display for ExtractError {
 impl std::error::Error for ExtractError {}
 
 /// 利用者が選んだ記録を抽出器に渡し、出典を確認できた候補を個別に提案する。
+/// 元の出所に対応するリーダーがなければ、同じ記録 ID の登録済みパスを辞書順に調べる。
 /// `agent_id` には抽出器のプロバイダとモデルを識別できる値を指定する。
 ///
 /// # Errors
@@ -162,11 +163,25 @@ pub async fn extract_and_propose<B: Backend>(
     };
     let mut origins = HashMap::new();
     let mut seen = HashSet::new();
+    let mut registered_origins = None;
     for id in records.iter().filter(|id| seen.insert(*id)) {
         let record = store.record(id).await.map_err(ExtractError::Store)?;
-        let reader = readers
-            .reader_for(Path::new(&record.origin))
-            .ok_or_else(|| ExtractError::UnsupportedRecord(id.clone()))?;
+        let reader = match readers.reader_for(Path::new(&record.origin)) {
+            Some(reader) => reader,
+            None => {
+                if registered_origins.is_none() {
+                    let mut paths = store.record_origins().await.map_err(ExtractError::Store)?;
+                    paths.sort_unstable_by(|(_, a), (_, b)| a.cmp(b));
+                    registered_origins = Some(paths);
+                }
+                registered_origins
+                    .iter()
+                    .flatten()
+                    .filter(|(record_id, _)| record_id == id)
+                    .find_map(|(_, path)| readers.reader_for(Path::new(path)))
+                    .ok_or_else(|| ExtractError::UnsupportedRecord(id.clone()))?
+            }
+        };
         let parts = reader
             .read(&record.body)
             .map_err(|_| ExtractError::UnreadableRecord(id.clone()))?;
@@ -307,6 +322,43 @@ mod tests {
         async fn extract(&self, _: &ExtractionInput) -> Result<Vec<RawCandidate>, ExtractionError> {
             Err(ExtractionError::Connection)
         }
+    }
+
+    #[test]
+    fn extraction_uses_a_supported_path_registered_for_the_same_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        block_on(async {
+            let store = Store::in_memory()?;
+            let body = "型は計画\n個体は計画A\naaa".as_bytes().to_vec();
+            let record = store
+                .register_record(NewRecord {
+                    body: body.clone(),
+                    origin: "memo".into(),
+                    content_hash: "memo-record".into(),
+                })
+                .await?;
+            let alias = store
+                .register_record(NewRecord {
+                    body,
+                    origin: "memo.txt".into(),
+                    content_hash: "memo-record".into(),
+                })
+                .await?;
+            assert_eq!(alias, record);
+            assert_eq!(store.record(&record).await?.origin, "memo");
+
+            let report = extract_and_propose(
+                &store,
+                &RecordReaders::default(),
+                &[record],
+                &Fake,
+                "fake/model",
+            )
+            .await?;
+            assert_eq!(report.proposals.len(), 3);
+            assert_eq!(report.rejected, 5);
+            Ok(())
+        })
     }
 
     #[test]
