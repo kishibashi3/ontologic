@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, fmt::Write as _, fs::File, io, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs::File,
+    io,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use axum::{
     Router,
@@ -41,7 +48,14 @@ impl Audience {
 struct Review {
     audience: Audience,
     fields: BTreeMap<Iri, Vec<Iri>>,
+    allowed_records: BTreeSet<RecordId>,
     path: PathBuf,
+}
+
+impl Review {
+    fn allows_record(&self, id: &RecordId) -> bool {
+        self.audience.shows_sources() && self.allowed_records.contains(id)
+    }
 }
 
 pub(super) fn router(args: &[String]) -> io::Result<Router> {
@@ -54,25 +68,34 @@ pub(super) fn router(args: &[String]) -> io::Result<Router> {
         "manager" => Audience::Manager,
         _ => return Err(usage()),
     };
-    let fields =
+    let mut definition =
         serde_json::from_reader::<_, BTreeMap<String, Vec<String>>>(File::open(definition)?)
-            .map_err(io::Error::other)?
-            .into_iter()
-            .map(|(subject, predicates)| {
-                let subject = Iri::new(subject)?;
-                let mut predicates = predicates
-                    .into_iter()
-                    .map(Iri::new)
-                    .collect::<Result<Vec<_>, _>>()?;
-                predicates.sort_unstable();
-                predicates.dedup();
-                Ok((subject, predicates))
-            })
-            .collect::<Result<_, ontologic_core::Error>>()
             .map_err(io::Error::other)?;
+    let allowed_records = definition
+        .remove("$allowedRecords")
+        .unwrap_or_default()
+        .into_iter()
+        .map(RecordId::new)
+        .collect::<Result<_, _>>()
+        .map_err(io::Error::other)?;
+    let fields = definition
+        .into_iter()
+        .map(|(subject, predicates)| {
+            let subject = Iri::new(subject)?;
+            let mut predicates = predicates
+                .into_iter()
+                .map(Iri::new)
+                .collect::<Result<Vec<_>, _>>()?;
+            predicates.sort_unstable();
+            predicates.dedup();
+            Ok((subject, predicates))
+        })
+        .collect::<Result<_, ontologic_core::Error>>()
+        .map_err(io::Error::other)?;
     let review = Arc::new(Review {
         audience,
         fields,
+        allowed_records,
         path: std::env::current_dir()?.join(".ontologic/vocabulary"),
     });
 
@@ -148,7 +171,11 @@ async fn page(State(review): State<Arc<Review>>) -> Result<Response, Response> {
                 escape(value)
             );
             if review.audience.shows_sources() {
-                let _ = write!(content, "<td>{}</td>", source_link(fact.source()));
+                content.push_str("<td>");
+                if review.allows_record(fact.source().record()) {
+                    content.push_str(&source_link(fact.source()));
+                }
+                content.push_str("</td>");
             }
             content.push_str("</tr>");
         }
@@ -166,7 +193,7 @@ async fn record(
     Path(id): Path<String>,
 ) -> Result<Response, Response> {
     let id = RecordId::new(id).map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
-    if !review.path.try_exists().map_err(read_error_response)? {
+    if !review.allows_record(&id) || !review.path.try_exists().map_err(read_error_response)? {
         return Err(StatusCode::NOT_FOUND.into_response());
     }
     let store = Store::open(&review.path).map_err(open_error)?;
@@ -178,4 +205,92 @@ async fn record(
         return Err(StatusCode::NOT_FOUND.into_response());
     }
     super::record_download(&store, &id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use ontologic_core::{
+        backend::NewRecord,
+        model::{Actor, Approver, Candidate, Location},
+    };
+
+    use super::*;
+
+    #[test]
+    fn visible_fact_does_not_authorize_its_original() -> Result<(), Box<dyn std::error::Error>> {
+        let path =
+            std::env::temp_dir().join(format!("ontologic-review-record-{}", std::process::id()));
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::open(&path)?;
+                let body = b"Visible summary\nRestricted original text";
+                let id = store
+                    .register_record(NewRecord {
+                        body: body.to_vec(),
+                        origin: "fixture.txt".into(),
+                        content_hash: "review-record-fixture".into(),
+                    })
+                    .await?;
+                let subject = Iri::new("urn:fixture:delivery")?;
+                let predicate = Iri::new("urn:fixture:summary")?;
+                let source = store.source(&id, Location::new("line:1")?).await?;
+                let proposal = store
+                    .propose(
+                        &Actor::agent("fixture-extractor")?,
+                        vec![Candidate::AddFact(Fact::new(
+                            subject.clone(),
+                            predicate.clone(),
+                            Term::Literal(Literal::Plain("Visible summary".into())),
+                            source,
+                        ))],
+                    )
+                    .await?;
+                store
+                    .confirm(
+                        proposal,
+                        &Approver::human(Actor::human("fixture-reviewer")?)?,
+                    )
+                    .await?;
+                drop(store);
+
+                for (audience, listed, permitted) in [
+                    (Audience::Staff, false, false),
+                    (Audience::Manager, true, true),
+                    (Audience::Customer, true, false),
+                ] {
+                    let review = Arc::new(Review {
+                        audience,
+                        fields: BTreeMap::from([(subject.clone(), vec![predicate.clone()])]),
+                        allowed_records: if listed {
+                            BTreeSet::from([id.clone()])
+                        } else {
+                            BTreeSet::new()
+                        },
+                        path: path.clone(),
+                    });
+                    let response = page(State(review.clone())).await.unwrap_or_else(|r| r);
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let html =
+                        String::from_utf8(to_bytes(response.into_body(), 16_384).await?.to_vec())?;
+                    assert!(html.contains("Visible summary"));
+                    assert!(!html.contains("Restricted original text"));
+                    assert_eq!(html.contains("href=\"/records/"), permitted);
+
+                    let response = record(State(review), Path(id.as_str().into()))
+                        .await
+                        .unwrap_or_else(|r| r);
+                    if permitted {
+                        assert_eq!(response.status(), StatusCode::OK);
+                        assert_eq!(to_bytes(response.into_body(), 1024).await?.as_ref(), body);
+                    } else {
+                        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+                    }
+                }
+                Ok(())
+            });
+        let _ = std::fs::remove_dir_all(path);
+        result
+    }
 }
