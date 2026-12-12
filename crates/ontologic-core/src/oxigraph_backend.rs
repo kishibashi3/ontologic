@@ -1358,11 +1358,14 @@ impl OxigraphBackend {
                 return Err(BackendError::TypePartExists(part.id.clone()));
             }
         }
-        let mut assigned: HashMap<_, _> = sp
-            .parts
-            .iter()
-            .flat_map(|part| part.facts.iter().map(|key| (key, &part.id)))
-            .collect();
+        let mut assigned = HashMap::new();
+        for part in &sp.parts {
+            for key in &part.facts {
+                if assigned.insert(key, &part.id).is_some() {
+                    return Err(BackendError::InvalidTypeSplit);
+                }
+            }
+        }
         let mut missing = Vec::new();
         for row in active {
             let key = fact_of(row)?.key();
