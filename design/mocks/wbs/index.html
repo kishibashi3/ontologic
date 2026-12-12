@@ -46,31 +46,6 @@
     <div class="title"><h1>WBS</h1><p>基幹システム更新の成果物、担当作業、作業の前後関係</p></div>
     <div class="waiting"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg><span class="waiting__item">確定を待つ提案 <strong>7</strong> 件</span><span class="waiting__item">未解決の問題 <strong>3</strong> 件</span><span class="spacer"></span><a class="button" href="../resolve/index.html">問題解決で確かめる</a></div>
 
-    <section class="dependencies" aria-labelledby="dependency-heading">
-      <div class="sheet__head"><h2 id="dependency-heading">作業の依存関係</h2><span class="dependency-key">先行作業 → 後続作業</span></div>
-      <ul class="dependency-list" role="list">
-        <li>
-          <a href="#work-10" class="dependency-link" aria-label="先行作業 1.1.1 旧システムの台帳を照合"><span class="work-id" aria-hidden="true">1.1.1</span> 旧システムの台帳を照合</a>
-          <svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg>
-          <a href="#work-11" class="dependency-link" aria-label="後続作業 1.1.2 移行データの文字コードを確認"><span class="work-id" aria-hidden="true">1.1.2</span> 移行データの文字コードを確認</a>
-        </li>
-        <li>
-          <a href="#work-12" class="dependency-link" aria-label="先行作業 1.2 切替と切り戻しの手順を作成"><span class="work-id" aria-hidden="true">1.2</span> 切替と切り戻しの手順を作成</a>
-          <svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg>
-          <a href="#work-14" class="dependency-link" aria-label="後続作業 2.1 テスト環境へデータを投入"><span class="work-id" aria-hidden="true">2.1</span> テスト環境へデータを投入</a>
-        </li>
-        <li>
-          <a href="#work-14" class="dependency-link" aria-label="先行作業 2.1 テスト環境へデータを投入"><span class="work-id" aria-hidden="true">2.1</span> テスト環境へデータを投入</a>
-          <svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg>
-          <a href="#work-15" class="dependency-link" aria-label="後続作業 2.2 投入前後の差分を検査"><span class="work-id" aria-hidden="true">2.2</span> 投入前後の差分を検査</a>
-        </li>
-        <li>
-          <a href="#work-15" class="dependency-link" aria-label="先行作業 2.2 投入前後の差分を検査"><span class="work-id" aria-hidden="true">2.2</span> 投入前後の差分を検査</a>
-          <svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg>
-          <a href="#work-17" class="dependency-link" aria-label="後続作業 3.1 切替後の初回集計を照合"><span class="work-id" aria-hidden="true">3.1</span> 切替後の初回集計を照合</a>
-        </li>
-      </ul>
-    </section>
     <section class="work-section" aria-labelledby="work-heading">
       <div class="sheet__head"><h2 id="work-heading">成果物の内訳</h2><span class="count">10 件</span></div>
       <div class="work-columns" aria-hidden="true"><span>成果物</span><span>担当</span><span>期限</span><span>出典</span><span>詳細</span></div>
@@ -234,6 +209,22 @@
   </ul>
   </li>
 </ul>
+    </section>
+
+    <section class="dependencies" aria-labelledby="dependency-heading">
+      <div class="sheet__head"><h2 id="dependency-heading">作業の依存関係</h2><span class="dependency-key">先行作業の完了後に着手</span></div>
+      <ol class="dependency-routes" role="list">
+        <li><ol class="dependency-route" aria-label="切替手順の作成から初回集計まで" role="list">
+          <li><a href="#work-12" class="dependency-link"><span class="work-id">1.2</span> 切替と切り戻しの手順を作成</a></li>
+          <li><svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg><a href="#work-14" class="dependency-link"><span class="work-id">2.1</span> テスト環境へデータを投入</a></li>
+          <li><svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg><a href="#work-15" class="dependency-link"><span class="work-id">2.2</span> 投入前後の差分を検査</a></li>
+          <li><svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg><a href="#work-17" class="dependency-link"><span class="work-id">3.1</span> 切替後の初回集計を照合</a></li>
+        </ol></li>
+        <li><ol class="dependency-route" aria-label="台帳の照合から文字コード確認まで" role="list">
+          <li><a href="#work-10" class="dependency-link"><span class="work-id">1.1.1</span> 旧システムの台帳を照合</a></li>
+          <li><svg class="dependency-arrow" viewBox="0 0 40 16" aria-hidden="true"><path d="M1 8h36m-6-6 6 6-6 6"/></svg><a href="#work-11" class="dependency-link"><span class="work-id">1.1.2</span> 移行データの文字コードを確認</a></li>
+        </ol></li>
+      </ol>
     </section>
   </main>
 </div>
