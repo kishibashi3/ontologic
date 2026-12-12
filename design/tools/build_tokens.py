@@ -213,6 +213,12 @@ PAIRS = [
     ("accent.fill", "bg.subtle", 3.0, "全体図の主な流れの線（記録・ゲートの帯の上）"),
     ("border.strong", "bg.subtle", 3.0, "全体図のフェーズ2以降の箱と線（帯の上）"),
     ("text.muted", "bg.surface", 3.0, "全体図の画面の間の移動の線と矢印"),
+    ("accent.text", "bg.subtle", 4.5, "WBS の親作業の出典"),
+    ("text.muted", "bg.subtle", 4.5, "WBS の親作業の番号・出典の行番号"),
+    ("text.default", "bg.selected", 4.5, "WBS の選択行・引用行の文字"),
+    ("border.strong", "bg.selected", 3.0, "WBS の選択行の枝線"),
+    ("focus.ring", "bg.subtle", 3.0, "WBS の親作業のフォーカス"),
+    ("focus.ring", "bg.selected", 3.0, "WBS の選択行のフォーカス"),
 ]
 # rule.default・rule.strong（罫）は節と行を区切る飾りの線で、意味を持たないため検査の組に入れない。
 # 区切りの意味は見出しの文字と余白で伝える。
