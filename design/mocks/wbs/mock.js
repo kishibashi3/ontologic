@@ -9,13 +9,13 @@ const overlay = matchMedia("(max-width: 1100px)");
 let selected = null;
 let returnFocus = null;
 
-function branchChildren(branch) {
-  return document.getElementById(branch.getAttribute("aria-controls"));
+function controlledElement(button) {
+  return document.getElementById(button.getAttribute("aria-controls"));
 }
 
-function setExpanded(branch, expanded) {
-  branchChildren(branch).hidden = !expanded;
-  branch.setAttribute("aria-expanded", String(expanded));
+function setExpanded(button, expanded) {
+  controlledElement(button).hidden = !expanded;
+  button.setAttribute("aria-expanded", String(expanded));
 }
 
 function renderSource() {
@@ -33,7 +33,7 @@ function renderSource() {
   }
   if (selected) {
     for (const branch of branches) {
-      if (branchChildren(branch).contains(selected)) setExpanded(branch, true);
+      if (controlledElement(branch).contains(selected)) setExpanded(branch, true);
     }
     document.querySelector("#source-cite").textContent = `引用箇所 · ${line} 行`;
     document.querySelector("#full-record").href = selected.getAttribute("href");
@@ -66,33 +66,35 @@ for (const branch of branches) {
   branch.addEventListener("click", () => {
     const expanded = branch.getAttribute("aria-expanded") === "true";
     setExpanded(branch, !expanded);
-    if (expanded && branchChildren(branch).contains(selected)) closeSource(branch);
+    if (expanded && controlledElement(branch).contains(selected)) closeSource(branch);
   });
 }
-function setDetail(button, expanded) {
-  document.getElementById(button.getAttribute("aria-controls")).hidden = !expanded;
-  button.setAttribute("aria-expanded", String(expanded));
-}
-
 for (const button of document.querySelectorAll(".detail-toggle")) {
   button.addEventListener("click", () => {
-    setDetail(button, button.getAttribute("aria-expanded") === "false");
+    setExpanded(button, button.getAttribute("aria-expanded") === "false");
   });
 }
+
+function revealWork(hash, focusDetail = false) {
+  const row = document.getElementById(hash.slice(1));
+  if (!row?.matches(".work-row")) return;
+  for (const branch of branches) {
+    if (controlledElement(branch).contains(row)) setExpanded(branch, true);
+  }
+  const button = row.querySelector(".detail-toggle");
+  setExpanded(button, true);
+  if (focusDetail) button.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "start" });
+}
+
 for (const link of document.querySelectorAll(".dependency-link")) {
   link.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const row = document.getElementById(link.hash.slice(1));
-    for (const branch of branches) {
-      if (branchChildren(branch).contains(row)) setExpanded(branch, true);
-    }
-    const button = row.querySelector(".detail-toggle");
-    setDetail(button, true);
-    button.focus({ preventScroll: true });
-    row.scrollIntoView({ block: "start" });
+    revealWork(link.hash, true);
   });
 }
+window.addEventListener("hashchange", () => revealWork(location.hash));
 for (const reference of references) {
   reference.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -114,5 +116,6 @@ window.addEventListener("popstate", renderSource);
 const theme = new URLSearchParams(location.hash.slice(1)).get("theme");
 if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
 renderSource();
+revealWork(location.hash);
 
 // @designer [bridge-codex2] (operator-supervised)
