@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod conformance;
 mod error;
+pub mod extraction;
 mod identity_candidates;
 #[cfg(feature = "persistent")]
 mod issue_workflow;
