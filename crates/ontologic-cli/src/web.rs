@@ -10,11 +10,13 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use ontologic_core::{Error, Store, model::RecordId};
+use ontologic_core::{Error, Store, backend::ConflictStatus, model::RecordId};
 
 use tokio::net::TcpListener;
 
 use crate::{dashboard, records};
+
+mod resolution;
 
 const DASHBOARD: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/dashboard.js"));
@@ -49,6 +51,7 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
                         )
                     }),
                 )
+                .route("/resolve", get(resolution_queue))
                 .route("/api/dashboard", get(dashboard_data))
                 .route("/records/{id}", get(record))
                 .route("/api/record-search", post(record_search))
@@ -65,6 +68,24 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
                 }));
             axum::serve(listener, app).await
         })
+}
+
+async fn resolution_queue(State(path): State<PathBuf>) -> Result<Response, Response> {
+    let html = if path.try_exists().map_err(read_error_response)? {
+        let store = Store::open(path).map_err(open_error)?;
+        let open = store
+            .conflicts(ConflictStatus::Open)
+            .await
+            .map_err(read_error_response)?;
+        let resolved = store
+            .conflicts(ConflictStatus::Resolved)
+            .await
+            .map_err(read_error_response)?;
+        resolution::page(&open, &resolved)
+    } else {
+        resolution::page(&[], &[])
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response())
 }
 
 async fn dashboard_data(State(path): State<PathBuf>) -> Result<Response, Response> {
@@ -163,7 +184,11 @@ fn read_error_response(error: impl std::fmt::Display) -> Response {
 #[cfg(test)]
 mod tests {
     use axum::body::to_bytes;
-    use ontologic_core::backend::NewRecord;
+    use ontologic_core::{
+        Resolution,
+        backend::{ConflictKind, ConflictTarget, NewConflict, NewRecord},
+        model::{Actor, Approver, Basis, Iri, Location},
+    };
 
     use super::*;
 
@@ -195,6 +220,68 @@ mod tests {
             header::HeaderValue::from_static("example.invalid"),
         );
         assert!(!valid_host(&headers, authority));
+    }
+
+    #[test]
+    fn resolution_queue_reads_store_and_escapes_record_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = TestStore(
+            std::env::temp_dir().join(format!("ontologic-web-resolution-{}", std::process::id())),
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::open(&path.0)?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: b"conflict fixture".to_vec(),
+                        origin: "fixture.txt".into(),
+                        content_hash: "resolution-fixture".into(),
+                    })
+                    .await?;
+                let source = store.source(&record, Location::new("line:1")?).await?;
+                let target = ConflictTarget::Fact(Iri::new("urn:fixture:value")?);
+                let open = NewConflict {
+                    target,
+                    kind: ConflictKind::SourceContradiction,
+                    candidates: vec![],
+                    basis: vec![Basis::Source(source)],
+                };
+                store.open_conflict(open.clone()).await?;
+                let resolved = store
+                    .open_conflict(NewConflict {
+                        kind: ConflictKind::TypeMismatch,
+                        ..open
+                    })
+                    .await?;
+                let actor = Approver::human(Actor::human("fixture.reviewer")?)?;
+                store
+                    .resolve_conflict(
+                        resolved,
+                        &actor,
+                        Resolution {
+                            basis: Basis::statement("<fixture> & 根拠")?,
+                        },
+                    )
+                    .await?;
+                drop(store);
+
+                let response = resolution_queue(State(path.0.clone()))
+                    .await
+                    .unwrap_or_else(|response| response);
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+                let html =
+                    String::from_utf8(to_bytes(response.into_body(), 16_384).await?.to_vec())?;
+                assert!(html.contains("未解決（1）"));
+                assert!(html.contains("解決済み（1）"));
+                assert!(html.contains(&format!("/records/{}", record.as_str())));
+                assert!(html.contains("line:1"));
+                assert!(html.contains("fixture.reviewer"));
+                assert!(html.contains("&lt;fixture&gt; &amp; 根拠"));
+                assert!(!html.contains("<fixture>"));
+                Ok(())
+            })
     }
 
     #[test]
