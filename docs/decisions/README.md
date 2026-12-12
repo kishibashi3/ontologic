@@ -82,6 +82,7 @@
 | [0039](0039-row-node-storage.md) | 出典つきの事実の保存の形は行のノード | 採用 |
 | [0040](0040-record-search-freshness.md) | 記録の全文検索の反映状況 | レビュー中 |
 | [0041](0041-export-statement-nodes.md) | 書き出しは事実ごとの rdf:Statement と出典のノードにする | レビュー中 |
+| [0042](0042-resolution-queue-rendering.md) | 問題解決画面の衝突キューの描画 | レビュー中 |
 
 ---
 
