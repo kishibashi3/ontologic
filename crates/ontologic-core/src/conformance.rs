@@ -18,10 +18,10 @@ use crate::error::Error;
 use crate::model::{
     Actor, ActorId, Approver, Basis, Candidate, ConflictId, Fact, IndividualId, Iri, Literal,
     Location, ModelError, Namespace, ProposalId, RecordId, Source, SplitPart, SplitSpec, Term,
-    TypeChange, TypeId, VersionNo,
+    TypeChange, TypeId, TypeSplitPart, TypeSplitSpec, VersionNo,
 };
 use crate::store::{ConflictPolicy, PolicyOutcome, Store};
-use crate::view::{Resolution, SourceSelector, SplitRule};
+use crate::view::{Resolution, SourceSelector, SplitRule, TypeRowCounts, TypeSplitRule};
 
 /// ランタイム無しで future を最後まで進める。`Pending` を返さずに終わる future 専用（バックエンドが
 /// 実行器に処理を渡す場合は、そのランタイムの `block_on` を使う）。
@@ -174,6 +174,13 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     split_is_atomic_at_apply(&new().await).await;
     split_candidates_in_one_proposal(&new().await).await;
     split_part_seen_only_as_object_or_link_end(&new().await).await;
+    type_split_moves_rows_and_preserves_versions(&new().await).await;
+    type_split_rejects_invalid_or_incomplete_changes(
+        &with_policy(&make, PolicyKind::Propose).await,
+    )
+    .await;
+    type_split_rejects_shared_rows(&new().await).await;
+    type_split_can_keep_original(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -2333,4 +2340,638 @@ async fn split_part_seen_only_as_object_or_link_end<B: Backend>(c: &Ctx<B>) {
     }
     assert_eq!(amust(c.store.version()).await, VersionNo(1));
     assert!(amust(c.store.splits(None)).await.is_empty());
+}
+
+// ---- 型の分解（#225。契約 10） ----
+
+const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const CLASS: &str = "http://www.w3.org/2000/01/rdf-schema#Class";
+const SUBCLASS: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+const DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
+const RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
+
+fn iri_fact(src: &Source, subject: &Iri, predicate: &str, object: &Iri) -> Fact {
+    Fact::new(
+        subject.clone(),
+        iri(predicate),
+        Term::Iri(object.clone()),
+        src.clone(),
+    )
+}
+
+fn type_split_spec(ty: &Iri, parts: [(&Iri, &[&Fact]); 2]) -> TypeSplitSpec {
+    TypeSplitSpec {
+        ty: ty.clone(),
+        parts: parts
+            .into_iter()
+            .map(|(id, facts)| TypeSplitPart {
+                id: id.clone(),
+                facts: facts.iter().map(|f| f.key()).collect(),
+            })
+            .collect(),
+        basis: stmt("定義を記録ごとに分ける"),
+    }
+}
+
+async fn type_split_moves_rows_and_preserves_versions<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat::NQuads;
+    use crate::{Side, TypeVerdict};
+
+    let ty = tid("mixed-class").iri();
+    let a = tid("class-a").iri();
+    let b = tid("class-b").iri();
+    let src_a = c.src("r1", "定義").await;
+    let src_b = c.src("r2", "定義").await;
+    let x = c.ind("sample", "x").iri();
+    let y = c.ind("sample", "untyped").iri();
+    let child = iri("urn:test:child-class");
+    let pred = "urn:test:relation";
+    let def_a = iri_fact(&src_a, &ty, TYPE, &iri(CLASS));
+    let def_b = iri_fact(&src_b, &ty, SUBCLASS, &ty);
+    let typing = iri_fact(&src_b, &x, TYPE, &ty);
+    let subclass = iri_fact(&src_b, &child, SUBCLASS, &ty);
+    let domain = iri_fact(&src_a, &iri(pred), DOMAIN, &ty);
+    let range = iri_fact(&src_b, &iri(pred), RANGE, &ty);
+    let unrelated_ref = iri_fact(&c.src("r2", "索引").await, &x, "urn:test:ref", &ty);
+    let relation = iri_fact(&src_a, &x, pred, &x);
+    let unknown = iri_fact(&src_a, &y, pred, &x);
+    c.propose_confirm(
+        [
+            &def_a,
+            &def_b,
+            &typing,
+            &subclass,
+            &domain,
+            &range,
+            &unrelated_ref,
+            &relation,
+            &unknown,
+        ]
+        .into_iter()
+        .cloned()
+        .map(Candidate::AddFact)
+        .collect(),
+    )
+    .await;
+    let old = Some(VersionNo(1));
+    let before = amust(c.store.export(NQuads, old)).await;
+    let before_report = amust(c.store.type_report(old)).await;
+    assert_eq!(
+        (
+            before_report.passed,
+            before_report.mismatched,
+            before_report.unknown
+        ),
+        (3, 0, 1)
+    );
+
+    let rule_a = TypeSplitRule {
+        part: a.clone(),
+        source: SourceSelector::Record(rid("r1")),
+    };
+    let rule_b = TypeSplitRule {
+        part: b.clone(),
+        source: SourceSelector::Record(rid("r2")),
+    };
+    let overlap = TypeSplitRule {
+        part: a.clone(),
+        source: SourceSelector::Location(rid("r2"), loc("索引")),
+    };
+    let unassigned = amust(c.store.plan_split_type(&ty, vec![rule_a.clone()])).await;
+    assert_eq!(unassigned.unassigned.len(), 5);
+    let ambiguous = amust(
+        c.store
+            .plan_split_type(&ty, vec![rule_a.clone(), rule_b.clone(), overlap]),
+    )
+    .await;
+    assert_eq!(
+        ambiguous.ambiguous,
+        vec![(unrelated_ref.key(), vec![b.clone(), a.clone()])]
+    );
+    let plan = amust(c.store.plan_split_type(&ty, vec![rule_a, rule_b])).await;
+    assert!(plan.unassigned.is_empty());
+    assert!(plan.ambiguous.is_empty());
+    assert_eq!(
+        plan.moved,
+        TypeRowCounts {
+            definitions: 2,
+            typings: 1,
+            subclasses: 1,
+            domains: 1,
+            ranges: 1,
+            other: 1,
+        }
+    );
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    let spec = TypeSplitSpec {
+        ty: ty.clone(),
+        parts: plan.spec_parts,
+        basis: Basis::Source(src_a.clone()),
+    };
+    let change = c
+        .propose_confirm(vec![Candidate::SplitType(spec.clone())])
+        .await;
+    assert_eq!(change.kinds, vec![ChangeKind::SplitType]);
+    assert_eq!(change.version, VersionNo(2));
+
+    let rows = amust(c.store.facts(&FactQuery::default(), None)).await;
+    let expected = [
+        iri_fact(&src_a, &a, TYPE, &iri(CLASS)),
+        iri_fact(&src_b, &b, SUBCLASS, &b),
+        iri_fact(&src_b, &x, TYPE, &b),
+        iri_fact(&src_b, &child, SUBCLASS, &b),
+        iri_fact(&src_a, &iri(pred), DOMAIN, &a),
+        iri_fact(&src_b, &iri(pred), RANGE, &b),
+        iri_fact(unrelated_ref.source(), &x, "urn:test:ref", &b),
+    ];
+    assert_eq!(rows.len(), 9);
+    for fact in expected {
+        assert!(
+            rows.iter()
+                .any(|row| row.fact == fact && row.introduced == VersionNo(2)),
+            "{fact:?}"
+        );
+    }
+    assert_eq!(amust(c.store.export(NQuads, old)).await, before);
+    let old_definitions = amust(c.store.facts(
+        &FactQuery {
+            subject: Some(ty.clone()),
+            predicate: None,
+        },
+        old,
+    ))
+    .await;
+    assert_eq!(old_definitions.len(), 2);
+    for fact in [&def_a, &def_b] {
+        assert!(old_definitions.iter().any(|row| &row.fact == fact));
+    }
+    assert_eq!(amust(c.store.type_report(old)).await, before_report);
+    let now = amust(c.store.type_report(None)).await;
+    assert_eq!((now.passed, now.mismatched, now.unknown), (2, 1, 1));
+    assert!(now.issues.iter().any(|i| i.fact == relation
+        && i.side == Side::Domain
+        && i.expected == a
+        && i.verdict
+            == TypeVerdict::Mismatch {
+                actual: vec![b.clone()]
+            }));
+    assert!(
+        now.issues
+            .iter()
+            .any(|i| i.fact == unknown && i.verdict == TypeVerdict::Unknown)
+    );
+    assert_eq!(amust(c.store.open_type_issues()).await.len(), 2);
+
+    let history = amust(c.store.type_splits(old)).await;
+    assert_eq!(history.len(), 1);
+    let record = &history[0];
+    assert_eq!(record.ty, ty);
+    assert_eq!(record.version, VersionNo(2));
+    assert_eq!(record.change, change.id);
+    assert_eq!(record.parts, vec![(a.clone(), 2), (b.clone(), 5)]);
+    assert_eq!(record.basis, spec.basis);
+    assert_eq!(
+        (&record.proposed_by, &record.decided_by),
+        (&aid("alice"), &aid("bob"))
+    );
+    assert!(
+        amust(c.store.type_splits(Some(change.version)))
+            .await
+            .is_empty()
+    );
+    let history = amust(c.store.export_history(NQuads)).await;
+    let history = String::from_utf8_lossy(&history);
+    assert_eq!(
+        history.matches("urn:ontologic:export#TypeSplit>").count(),
+        1
+    );
+    assert_eq!(
+        history
+            .matches("urn:ontologic:export#TypeSplitPart>")
+            .count(),
+        2
+    );
+
+    let type_iri = "<urn:ontologic:export#typeIri>";
+    let part_predicate = "<urn:ontologic:export#part>";
+    let lineage: Vec<_> = history
+        .lines()
+        .filter_map(|line| {
+            let mut terms = line.split_whitespace();
+            Some((terms.next()?, terms.next()?, terms.next()?))
+        })
+        .collect();
+    let original = format!("<{}>", ty.as_str());
+    let split = lineage
+        .iter()
+        .find(|(_, predicate, object)| *predicate == type_iri && *object == original)
+        .map(|(subject, _, _)| *subject)
+        .unwrap_or_else(|| panic!("元の型の IRI が分解の履歴に無い"));
+    for part in [&a, &b] {
+        let part_iri = format!("<{}>", part.as_str());
+        assert!(lineage.iter().any(|(subject, predicate, object)| {
+            *subject == split
+                && *predicate == part_predicate
+                && lineage.contains(&(*object, type_iri, part_iri.as_str()))
+        }));
+    }
+
+    let retired = Error::SplitType {
+        ty: ty.clone(),
+        parts: vec![a, b],
+    };
+    for candidate in [
+        Candidate::AddFact(def_a.clone()),
+        Candidate::AddFact(typing),
+        Candidate::ChangeType(TypeChange {
+            type_id: tid("mixed-class"),
+            add: vec![def_a],
+            retract: vec![],
+            basis: src_a,
+        }),
+    ] {
+        let id = amust(c.store.propose(&c.alice, vec![candidate])).await;
+        ais_err(c.store.confirm(id, &c.approver()), &retired).await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(2));
+}
+
+async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::{ExportFormat::NQuads, ResolutionRecord, RetractFact};
+
+    let ty = iri("urn:test:class");
+    let left = iri("urn:test:left");
+    let right = iri("urn:test:right");
+    let src = c.src("r1", "定義").await;
+    let f1 = iri_fact(&src, &ty, TYPE, &iri(CLASS));
+    let f2 = iri_fact(&src, &ty, SUBCLASS, &ty);
+    let f3 = iri_fact(&src, &iri("urn:test:object"), TYPE, &ty);
+    let used = iri("urn:test:used-predicate");
+    let old_predicate = iri_fact(
+        &src,
+        &iri("urn:test:subject"),
+        used.as_str(),
+        &iri("urn:test:object"),
+    );
+    c.propose_confirm(
+        [&f1, &f2, &f3, &old_predicate]
+            .into_iter()
+            .cloned()
+            .map(Candidate::AddFact)
+            .collect(),
+    )
+    .await;
+    c.propose_confirm(vec![Candidate::Retract {
+        key: old_predicate.key(),
+        basis: src.clone(),
+    }])
+    .await;
+    let initial = amust(c.store.export_history(NQuads)).await;
+    let before = amust(c.store.version()).await;
+    let spec = type_split_spec(&ty, [(&left, &[&f1]), (&right, &[&f2, &f3])]);
+    let incomplete = type_split_spec(&ty, [(&left, &[&f1]), (&right, &[&f2])]);
+    let add_uses_type = iri_fact(
+        &src,
+        &iri("urn:test:subject"),
+        ty.as_str(),
+        &iri("urn:test:object"),
+    );
+
+    for (candidates, error) in [
+        (
+            vec![Candidate::SplitType(incomplete)],
+            Error::SplitIncomplete(vec![f3.key()]),
+        ),
+        (
+            vec![Candidate::SplitType(type_split_spec(
+                &ty,
+                [(&left, &[&f1]), (&used, &[&f2, &f3])],
+            ))],
+            Error::TypePartExists(used.clone()),
+        ),
+        (
+            vec![
+                Candidate::SplitType(spec.clone()),
+                Candidate::AddFact(iri_fact(&src, f3.subject(), right.as_str(), &left)),
+            ],
+            Error::TypePartExists(right.clone()),
+        ),
+        (
+            vec![
+                Candidate::SplitType(spec.clone()),
+                Candidate::AddFact(f3.clone()),
+            ],
+            Error::SplitType {
+                ty: ty.clone(),
+                parts: vec![left.clone(), right.clone()],
+            },
+        ),
+    ] {
+        let id = amust(c.store.propose(&c.alice, candidates)).await;
+        ais_err(c.store.confirm(id, &c.approver()), &error).await;
+    }
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![
+            Candidate::SplitType(spec.clone()),
+            Candidate::AddFact(add_uses_type),
+        ],
+    ))
+    .await;
+    assert!(matches!(
+        c.store.confirm(id, &c.approver()).await,
+        Err(Error::InvalidInput(_))
+    ));
+    for invalid in [
+        type_split_spec(&ty, [(&left, &[&f1]), (&right, &[&f1, &f3])]),
+        type_split_spec(&ty, [(&left, &[&f1]), (&right, &[])]),
+        type_split_spec(&ty, [(&left, &[&f1]), (&iri("relative"), &[&f2, &f3])]),
+        type_split_spec(&ty, [(&left, &[&f1]), (&iri(CLASS), &[&f2, &f3])]),
+        type_split_spec(
+            &ty,
+            [(&left, &[&f1]), (&c.ind("sample", "id").iri(), &[&f2, &f3])],
+        ),
+        type_split_spec(
+            &tid("class").iri(),
+            [(&left, &[&f1]), (&right, &[&f2, &f3])],
+        ),
+    ] {
+        assert!(matches!(
+            c.store
+                .propose(&c.alice, vec![Candidate::SplitType(invalid)])
+                .await,
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    let bob_id = amust(
+        c.store
+            .propose(&c.bob, vec![Candidate::SplitType(spec.clone())]),
+    )
+    .await;
+    ais_err(c.store.confirm(bob_id, &c.approver()), &Error::SelfApproval).await;
+    let mut no_basis = spec.clone();
+    no_basis.basis = Basis::Statement(String::new());
+    ais_err(
+        c.store
+            .propose(&c.alice, vec![Candidate::SplitType(no_basis)]),
+        &Error::EmptyBasis,
+    )
+    .await;
+
+    let id = amust(
+        c.store
+            .propose(&c.alice, vec![Candidate::SplitType(spec.clone())]),
+    )
+    .await;
+    let mut cs = ChangeSet {
+        proposal: id,
+        proposed_by: aid("alice"),
+        decided_by: aid("bob"),
+        at: 0,
+        kinds: vec![ChangeKind::SplitType],
+        add_facts: vec![iri_fact(&src, &left, TYPE, &iri(CLASS))],
+        retract_facts: vec![RetractFact {
+            key: f1.key(),
+            basis: src.clone(),
+        }],
+        claims: vec![],
+        revokes: vec![],
+        splits: vec![],
+        type_splits: vec![spec.clone()],
+        resolve_conflicts: vec![],
+        guards: vec![],
+    };
+    let err = c.store.backend().apply(cs.clone(), before).await.err();
+    assert!(
+        matches!(err, Some(BackendError::SplitIncomplete(keys)) if keys.len() == 2 && keys.contains(&f2.key()) && keys.contains(&f3.key()))
+    );
+    cs.retract_facts = [&f1, &f2, &f3]
+        .into_iter()
+        .map(|fact| RetractFact {
+            key: fact.key(),
+            basis: src.clone(),
+        })
+        .collect();
+    cs.add_facts.clear();
+    assert!(matches!(
+        c.store.backend().apply(cs.clone(), before).await,
+        Err(BackendError::SplitIncomplete(keys)) if keys.len() == 3
+    ));
+
+    let wrong_source = c.src("r2", "別の出典").await;
+    cs.add_facts = vec![
+        iri_fact(&wrong_source, &left, TYPE, &iri(CLASS)),
+        iri_fact(&src, &right, SUBCLASS, &right),
+        iri_fact(&src, f3.subject(), TYPE, &right),
+    ];
+    assert!(matches!(
+        c.store.backend().apply(cs.clone(), before).await,
+        Err(BackendError::SplitIncomplete(keys)) if keys == vec![f1.key()]
+    ));
+    cs.add_facts[0] = iri_fact(&src, &left, TYPE, &iri(CLASS));
+    let mut duplicate = cs.clone();
+    duplicate.type_splits[0].parts[0].facts.push(f2.key());
+    assert!(matches!(
+        c.store.backend().apply(duplicate, before).await,
+        Err(BackendError::InvalidTypeSplit)
+    ));
+    assert_eq!(amust(c.store.version()).await, before);
+    assert_eq!(amust(c.store.export_history(NQuads)).await, initial);
+
+    let mut relative = cs.clone();
+    relative.type_splits[0].parts[0].id = iri("relative");
+    relative.add_facts[0] = iri_fact(&src, &iri("relative"), TYPE, &iri(CLASS));
+    assert!(matches!(
+        c.store.backend().apply(relative, before).await,
+        Err(BackendError::InvalidTypeSplit)
+    ));
+    assert_eq!(amust(c.store.export_history(NQuads)).await, initial);
+    assert_eq!(amust(c.store.version()).await, before);
+    assert!(amust(c.store.type_splits(None)).await.is_empty());
+
+    assert_eq!(
+        amust(c.store.backend().proposal(id))
+            .await
+            .map(|proposal| proposal.state),
+        Some(ProposalState::Open)
+    );
+
+    let conflict = amust(c.store.open_conflict(NewConflict {
+        target: ConflictTarget::Type(ty.clone()),
+        kind: ConflictKind::Other("定義を確認中".into()),
+        candidates: vec![Candidate::SplitType(spec)],
+        basis: vec![stmt("確認中")],
+    }))
+    .await;
+    let open = amust(c.store.conflicts(ConflictStatus::Open)).await;
+    let with_conflict = amust(c.store.export_history(NQuads)).await;
+    let linked = open
+        .iter()
+        .find(|item| item.id == conflict)
+        .and_then(|item| item.pending_proposal)
+        .unwrap_or_else(|| panic!("提案が結び付いていない"));
+    ais_err(c.store.confirm(linked, &c.approver()), &Error::OpenConflict).await;
+    cs.proposal = linked;
+    cs.resolve_conflicts.push((
+        conflict,
+        ResolutionRecord {
+            resolved_by: aid("bob"),
+            proposed_by: amust(c.store.backend().proposal(linked))
+                .await
+                .map(|proposal| proposal.proposed_by),
+            basis: stmt("提案の確定"),
+            at: 0,
+        },
+    ));
+    assert!(matches!(
+        c.store.backend().apply(cs, before).await,
+        Err(BackendError::OpenConflict(ConflictTarget::Type(target))) if target == ty
+    ));
+    assert_eq!(amust(c.store.conflicts(ConflictStatus::Open)).await, open);
+    assert_eq!(
+        amust(c.store.backend().proposal(linked))
+            .await
+            .map(|proposal| proposal.state),
+        Some(ProposalState::Open)
+    );
+    assert_eq!(amust(c.store.version()).await, before);
+    assert_eq!(amust(c.store.export_history(NQuads)).await, with_conflict);
+}
+
+async fn type_split_rejects_shared_rows<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat::NQuads;
+    let ty = iri("urn:test:class");
+    let supertype = iri("urn:test:parent");
+    let original = c.ind("sample", "x");
+    let a = c.ind("sample", "x-a");
+    let b = c.ind("sample", "x-b");
+    let src = c.src("r1", "定義").await;
+    let shared_ind = iri_fact(&src, &original.iri(), TYPE, &ty);
+    let shared_type = iri_fact(&src, &ty, SUBCLASS, &supertype);
+    let parent_definition = iri_fact(&src, &supertype, TYPE, &iri(CLASS));
+    let other = c.fact(&original, "name", "記述", "記録").await;
+    c.propose_confirm(
+        [&shared_ind, &shared_type, &parent_definition, &other]
+            .into_iter()
+            .cloned()
+            .map(Candidate::AddFact)
+            .collect(),
+    )
+    .await;
+    let before = amust(c.store.export_history(NQuads)).await;
+
+    let class_split = Candidate::SplitType(type_split_spec(
+        &ty,
+        [
+            (&iri("urn:test:a"), &[&shared_ind]),
+            (&iri("urn:test:b"), &[&shared_type]),
+        ],
+    ));
+    let parent_split = Candidate::SplitType(type_split_spec(
+        &supertype,
+        [
+            (&iri("urn:test:c"), &[&shared_type]),
+            (&iri("urn:test:d"), &[&parent_definition]),
+        ],
+    ));
+    let individual_split = Candidate::Split(SplitSpec {
+        individual: original,
+        parts: vec![
+            SplitPart {
+                id: a,
+                facts: vec![shared_ind.key()],
+            },
+            SplitPart {
+                id: b,
+                facts: vec![other.key()],
+            },
+        ],
+        basis: stmt("二つの個体を別々に記録する"),
+    });
+    for other_split in [parent_split, individual_split] {
+        assert!(matches!(
+            c.store
+                .propose(&c.alice, vec![class_split.clone(), other_split])
+                .await,
+            Err(Error::InvalidInput(_))
+        ));
+        assert_eq!(amust(c.store.version()).await, VersionNo(1));
+        assert!(
+            amust(c.store.proposals(ProposalState::Open))
+                .await
+                .is_empty()
+        );
+        assert!(amust(c.store.type_splits(None)).await.is_empty());
+        assert!(amust(c.store.splits(None)).await.is_empty());
+        assert_eq!(amust(c.store.export_history(NQuads)).await, before);
+    }
+}
+
+async fn type_split_can_keep_original<B: Backend>(c: &Ctx<B>) {
+    let ty = iri("urn:test:kept");
+    let src = c.src("r1", "定義").await;
+    let definition = iri_fact(&src, &ty, TYPE, &iri(CLASS));
+    let typing = iri_fact(&src, &iri("urn:test:example"), TYPE, &ty);
+    let predicate_row = iri_fact(
+        &src,
+        &iri("urn:test:subject"),
+        ty.as_str(),
+        &iri("urn:test:object"),
+    );
+    c.propose_confirm(
+        [&definition, &typing, &predicate_row]
+            .into_iter()
+            .cloned()
+            .map(Candidate::AddFact)
+            .collect(),
+    )
+    .await;
+    assert!(matches!(
+        c.store.plan_split_type(&ty, vec![]).await,
+        Err(Error::InvalidInput(_))
+    ));
+    c.propose_confirm(vec![Candidate::Retract {
+        key: predicate_row.key(),
+        basis: src.clone(),
+    }])
+    .await;
+    let other = iri("urn:test:other-class");
+    let spec = type_split_spec(&ty, [(&ty, &[&definition]), (&other, &[&typing])]);
+    let new_typing = iri_fact(&src, &iri("urn:test:second-example"), TYPE, &ty);
+    c.propose_confirm(vec![
+        Candidate::SplitType(spec),
+        Candidate::AddFact(new_typing.clone()),
+    ])
+    .await;
+    let later_typing = iri_fact(&src, &iri("urn:test:third-example"), TYPE, &ty);
+    c.propose_confirm(vec![Candidate::AddFact(later_typing.clone())])
+        .await;
+    let rows = amust(c.store.facts(
+        &FactQuery {
+            subject: Some(ty),
+            predicate: None,
+        },
+        None,
+    ))
+    .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].fact, definition);
+    assert_eq!(rows[0].introduced, VersionNo(1));
+
+    let moved_typing = iri_fact(&src, typing.subject(), TYPE, &other);
+    let rows = amust(c.store.facts(
+        &FactQuery {
+            subject: None,
+            predicate: Some(iri(TYPE)),
+        },
+        None,
+    ))
+    .await;
+    assert_eq!(rows.len(), 4);
+    for (fact, version) in [(new_typing, 3), (moved_typing, 3), (later_typing, 4)] {
+        assert!(
+            rows.iter()
+                .any(|row| row.fact == fact && row.introduced == VersionNo(version))
+        );
+    }
 }
