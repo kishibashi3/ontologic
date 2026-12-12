@@ -32,6 +32,21 @@ cargo build --locked --release -p ontologic-cli
 
 配布用のバイナリには画面が含まれる。起動時に Node.js や npm は不要。
 
+### 確認専用画面
+
+案件ディレクトリで `ontologic review <customer|staff|manager> <definition.json>` を実行し、端末に表示されたローカル URL を開きます。引数に指定した閲覧者と断面定義が起動中の画面に適用されます。別の定義に切り替えるには Ctrl+C で終了して起動し直します。
+
+断面定義は、表示する対象の IRI ごとに、表示する項目の IRI を並べる JSON ファイルです。顧客・社内担当者・上司向けのファイルを案件ごとに用意します。
+
+```json
+{
+  "urn:example:delivery": ["http://www.w3.org/2000/01/rdf-schema#label"],
+  "$allowedRecords": []
+}
+```
+
+指定した項目の確定済みの値を表示します。社内担当者・上司向けに原文全体を開示する場合は、閲覧者の定義の `$allowedRecords` に許可する記録 ID を列挙します。出典リンクの表示と原文の取得は、表示中の事実の出典に使われ、かつ許可リストに載っている記録に限ります。許可リストを省略した場合や空にした場合は、すべての原文の取得が無効になります。顧客向けでは出典欄と原文取得経路を省きます。この起動方法はローカルでの閲覧用です。
+
 ### 発行した断面
 
 案件ディレクトリで `ontologic view publish` を実行すると、案件のダッシュボードの内容を、語彙の確定版と断面定義の版を添えた JSON として案件の記録に保存し、記録 ID を返す。`ontologic view show <record-id>` で保存時の内容を取得できる。各出典の記録 ID は、同じ案件のダッシュボードの `/records/<id>` から原文を取得するのに使える。
@@ -104,4 +119,4 @@ ontologic record rebuild /path/to/state
 - ライセンス
 - LLM 接続の対応範囲、対応ファイル形式
 
-@codex-coder [bridge-codex2] (operator-supervised)
+@ontologic-coder [bridge-codex2] (operator-supervised)
