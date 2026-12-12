@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use oxigraph::model::NamedNode;
+
 use crate::backend::{
     Backend, BackendError, Change, ChangeKind, ChangeSet, Conflict, ConflictGuard, ConflictKind,
     ConflictStatus, ConflictTarget, ExportFormat, FactQuery, LinkFilter, NewConflict, NewLink,
@@ -264,10 +266,17 @@ impl<B: Backend> Store<B> {
             let expected = self.backend.version().await?;
             self.check_split_rules(&p.candidates).await?;
             self.check_type_split_additions(&p.candidates).await?;
-            let pending: Vec<ConflictId> = self
-                .backend
-                .conflicts(ConflictStatus::Open)
-                .await?
+            let open = self.backend.conflicts(ConflictStatus::Open).await?;
+            for candidate in &p.candidates {
+                let Candidate::SplitType(sp) = candidate else {
+                    continue;
+                };
+                let target = ConflictTarget::Type(sp.ty.clone());
+                if open.iter().any(|c| c.target == target) {
+                    return Err(Error::OpenConflict);
+                }
+            }
+            let pending: Vec<ConflictId> = open
                 .into_iter()
                 .filter(|c| c.pending_proposal == Some(id))
                 .map(|c| c.id)
@@ -1129,15 +1138,6 @@ fn move_split_rows(from: &Iri, to: &Iri, facts: &[FactKey], basis: &Basis, cs: &
     }
     for key in facts {
         let f = key.fact();
-        let subject = if f.subject() == from {
-            to.clone()
-        } else {
-            f.subject().clone()
-        };
-        let object = match f.object() {
-            Term::Iri(i) if i == from => Term::Iri(to.clone()),
-            o => o.clone(),
-        };
         // 取り下げの根拠は出典でなければならない。説明の根拠のときは、行自身の出典を置き、
         // 分解の根拠そのものは系譜に残す
         let basis = match basis {
@@ -1148,13 +1148,22 @@ fn move_split_rows(from: &Iri, to: &Iri, facts: &[FactKey], basis: &Basis, cs: &
             key: key.clone(),
             basis,
         });
-        cs.add_facts.push(Fact::new(
-            subject,
-            f.predicate().clone(),
-            object,
-            f.source().clone(),
-        ));
+        cs.add_facts.push(moved_split_fact(f, from, to));
     }
+}
+
+pub(crate) fn moved_split_fact(f: &Fact, from: &Iri, to: &Iri) -> Fact {
+    let subject = if f.subject() == from { to } else { f.subject() };
+    let object = match f.object() {
+        Term::Iri(i) if i == from => Term::Iri(to.clone()),
+        other => other.clone(),
+    };
+    Fact::new(
+        subject.clone(),
+        f.predicate().clone(),
+        object,
+        f.source().clone(),
+    )
 }
 
 fn source_matches(selector: &SourceSelector, source: &Source) -> bool {
@@ -1223,9 +1232,10 @@ fn check_class_iri(iri: &Iri) -> Result<(), Error> {
         "http://www.w3.org/2002/07/owl#",
         "http://www.w3.org/2001/XMLSchema#",
     ];
-    if excluded
-        .iter()
-        .any(|prefix| iri.as_str().starts_with(prefix))
+    if NamedNode::new(iri.as_str()).is_err()
+        || excluded
+            .iter()
+            .any(|prefix| iri.as_str().starts_with(prefix))
     {
         return Err(BackendError::InvalidTypeSplit.into());
     }
@@ -1264,7 +1274,7 @@ fn check_retired_type<'a>(
     Ok(())
 }
 
-fn validate_type_split(sp: &TypeSplitSpec) -> Result<(), Error> {
+pub(crate) fn validate_type_split(sp: &TypeSplitSpec) -> Result<(), Error> {
     check_basis(&sp.basis)?;
     check_class_iri(&sp.ty)?;
     let mut parts = HashSet::new();
