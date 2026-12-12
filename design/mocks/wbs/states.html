@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WBS の表示状態 — Ontologic モック</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="../overview/shell.css">
+  <link rel="stylesheet" href="mock.css">
+  <script>
+    const theme = new URLSearchParams(location.hash.slice(1)).get("theme");
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  </script>
+</head>
+<body class="record-view">
+<main class="page">
+  <a href="index.html">← WBS に戻る</a>
+  <div class="title"><h1>WBS の表示状態</h1></div>
+  <section class="sheet" aria-labelledby="loading">
+    <div class="sheet__head"><h2 id="loading">読み込み中</h2></div>
+    <div class="state-note" role="status">
+      <p>作業階層を読み込んでいます。</p>
+      <div aria-hidden="true"><br><span class="skeleton"></span><span class="skeleton"></span></div>
+    </div>
+  </section>
+  <section class="sheet" aria-labelledby="empty">
+    <div class="sheet__head"><h2 id="empty">表示対象なし</h2></div>
+    <div class="state-note">
+      <p>この断面に表示する確定済みの作業がありません。</p>
+      <p><a href="../resolve/index.html">問題解決で確かめる</a></p>
+    </div>
+  </section>
+  <section class="sheet" aria-labelledby="error">
+    <div class="sheet__head"><h2 id="error">読み込みエラー</h2></div>
+    <div class="state-note state-note--error" role="alert">
+      <p><strong>作業階層を読み込めませんでした。</strong></p>
+      <p>案件の記録を読み取れなかったため、断面を表示できません。</p>
+      <p><a href="index.html">再読み込み</a></p>
+    </div>
+  </section>
+  <section class="sheet" aria-labelledby="source-error">
+    <div class="sheet__head"><h2 id="source-error">原文の読み込みエラー</h2></div>
+    <div class="state-note state-note--error">
+      <p><strong>移行計画の原文を開けませんでした。</strong></p>
+      <p>参照先の記録を読み取れません。案件の記録を確認してから開き直してください。</p>
+      <p><a href="index.html#source=11">引用箇所を開き直す</a></p>
+    </div>
+  </section>
+  <section class="sheet" aria-labelledby="ready">
+    <div class="sheet__head"><h2 id="ready">読み込み完了</h2></div>
+    <div class="state-note state-note--ready">
+      <p>作業階層を表示しました。</p>
+      <p><a href="index.html">作業階層を開く</a></p>
+    </div>
+  </section>
+</main>
+</body>
+</html>
+<!-- @designer [bridge-codex2] (operator-supervised) -->

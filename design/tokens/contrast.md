@@ -51,3 +51,9 @@ OKLCH を sRGB に変換し（色域の外は切り詰める）、WCAG 2.2 の�
 | `accent.fill` | `bg.subtle` | 全体図の主な流れの線（記録・ゲートの帯の上） | 3.0:1 | 5.13 合格 | 3.24 合格 |
 | `border.strong` | `bg.subtle` | 全体図のフェーズ2以降の箱と線（帯の上） | 3.0:1 | 3.39 合格 | 3.25 合格 |
 | `text.muted` | `bg.surface` | 全体図の画面の間の移動の線と矢印 | 3.0:1 | 7.48 合格 | 7.38 合格 |
+| `accent.text` | `bg.subtle` | WBS の親作業の出典 | 4.5:1 | 7.09 合格 | 8.55 合格 |
+| `text.muted` | `bg.subtle` | WBS の親作業の番号・出典の行番号 | 4.5:1 | 7.21 合格 | 6.94 合格 |
+| `text.default` | `bg.selected` | WBS の選択行・引用行の文字 | 4.5:1 | 17.17 合格 | 15.55 合格 |
+| `border.strong` | `bg.selected` | WBS の選択行の枝線 | 3.0:1 | 3.29 合格 | 3.18 合格 |
+| `focus.ring` | `bg.subtle` | WBS の親作業のフォーカス | 3.0:1 | 5.13 合格 | 8.55 合格 |
+| `focus.ring` | `bg.selected` | WBS の選択行のフォーカス | 3.0:1 | 4.98 合格 | 8.37 合格 |
