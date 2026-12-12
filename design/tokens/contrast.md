@@ -32,6 +32,8 @@ OKLCH を sRGB に変換し（色域の外は切り詰める）、WCAG 2.2 の�
 | `seal.fill` | `bg.surface` | 確定の印の輪 | 3.0:1 | 4.51 合格 | 5.78 合格 |
 | `seal.text` | `seal.bg` | 確定の印の文字（印の地） | 4.5:1 | 5.44 合格 | 9.59 合格 |
 | `proposal.text` | `bg.surface` | 提案の文字 | 4.5:1 | 7.48 合格 | 10.50 合格 |
+| `proposal.text` | `bg.selected` | 提案の文字（選択中の行） | 4.5:1 | 7.00 合格 | 9.67 合格 |
+| `proposal.text` | `bg.hover` | 提案の文字（ホバー中の行） | 4.5:1 | 6.88 合格 | 9.87 合格 |
 | `proposal.line` | `bg.surface` | 提案の点線 | 3.0:1 | 3.51 合格 | 3.46 合格 |
 | `text.default` | `accent.bg` | 選んだ行・引いた原文の行の文字 | 4.5:1 | 17.17 合格 | 15.55 合格 |
 | `warning.text` | `bg.surface` | 注意の文字（地の上） | 4.5:1 | 7.80 合格 | 10.44 合格 |
