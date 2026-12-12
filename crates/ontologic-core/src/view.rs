@@ -126,3 +126,41 @@ pub struct SplitPlan {
     /// 2 つ以上の部分の規則に当たった行と、その部分。優先順位で黙って選ばない。
     pub ambiguous: Vec<(FactKey, Vec<IndividualId>)>,
 }
+
+/// 型の分解の系譜。部分ごとの件数には、元の IRI に残した行も含む。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeSplitRecord {
+    pub version: VersionNo,
+    pub change: ChangeId,
+    pub ty: crate::model::Iri,
+    pub parts: Vec<(crate::model::Iri, usize)>,
+    pub basis: Basis,
+    pub proposed_by: ActorId,
+    pub decided_by: ActorId,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeSplitRule {
+    pub part: crate::model::Iri,
+    pub source: SourceSelector,
+}
+
+/// 移動先が一つに決まった行のうち、元の IRI に残さない行の件数。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TypeRowCounts {
+    pub definitions: usize,
+    pub typings: usize,
+    pub subclasses: usize,
+    pub domains: usize,
+    pub ranges: usize,
+    pub other: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeSplitPlan {
+    pub spec_parts: Vec<crate::model::TypeSplitPart>,
+    pub unassigned: Vec<FactKey>,
+    pub ambiguous: Vec<(FactKey, Vec<crate::model::Iri>)>,
+    pub moved: TypeRowCounts,
+}

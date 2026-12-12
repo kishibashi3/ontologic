@@ -35,11 +35,19 @@ pub enum Error {
     SplitIncomplete(Vec<FactKey>),
     /// 分解の部分の個体が、すでに事実か接続を持ったことがある。
     PartExists(IndividualId),
+    TypePartExists(crate::model::Iri),
+    SplitType {
+        ty: crate::model::Iri,
+        parts: Vec<crate::model::Iri>,
+    },
     /// 分解する個体に有効な接続が付いている（同じ提案で取り消していない）。
     SplitHasLinks(Vec<LinkId>),
     /// 同じ提案で取り消した接続（`link`）と同じ根拠で、その相手と部分（元の個体を残すときはそれ）を
     /// つなぐ `ClaimIdentity` は付けられない。付け直しには新しい根拠が要る。
-    SplitReusedBasis { link: LinkId, part: IndividualId },
+    SplitReusedBasis {
+        link: LinkId,
+        part: IndividualId,
+    },
     /// 分解された個体に、新しい事実・接続は付けられない。`parts` は分解の部分。宛先を直す。
     SplitIndividual {
         individual: IndividualId,
@@ -89,6 +97,8 @@ impl From<BackendError> for Error {
             BackendError::AlreadyConfirmed => Error::AlreadyConfirmed,
             BackendError::SplitIncomplete(k) => Error::SplitIncomplete(k),
             BackendError::PartExists(i) => Error::PartExists(i),
+            BackendError::TypePartExists(i) => Error::TypePartExists(i),
+            BackendError::InvalidTypeSplit => Error::InvalidInput(e.to_string()),
             BackendError::UnknownRecord(r) => Error::UnknownRecord(r),
             BackendError::Storage(s) => Error::Backend(s),
         }

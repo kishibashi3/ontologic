@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::{BackendError, RawBasis, RawSource};
 use crate::model::{
     Basis, Candidate, Fact, IndividualId, Iri, LinkId, Literal, Location, Namespace, RecordId,
-    Source, SplitPart, SplitSpec, Term, TypeChange, TypeId,
+    Source, SplitPart, SplitSpec, Term, TypeChange, TypeId, TypeSplitPart, TypeSplitSpec,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -73,11 +73,22 @@ enum WCandidate {
         parts: Vec<WPart>,
         basis: WBasis,
     },
+    SplitType {
+        ty: String,
+        parts: Vec<WTypePart>,
+        basis: WBasis,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
 struct WPart {
     id: WInd,
+    facts: Vec<WFact>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WTypePart {
+    id: String,
     facts: Vec<WFact>,
 }
 
@@ -158,6 +169,18 @@ fn w_candidate(c: &Candidate) -> WCandidate {
         Candidate::RevokeIdentity { link, basis } => WCandidate::Revoke {
             link: link.0,
             basis: w_basis(basis),
+        },
+        Candidate::SplitType(s) => WCandidate::SplitType {
+            ty: s.ty.as_str().to_owned(),
+            parts: s
+                .parts
+                .iter()
+                .map(|p| WTypePart {
+                    id: p.id.as_str().to_owned(),
+                    facts: p.facts.iter().map(|k| w_fact(k.fact())).collect(),
+                })
+                .collect(),
+            basis: w_basis(&s.basis),
         },
         Candidate::Split(s) => WCandidate::Split {
             individual: w_ind(&s.individual),
@@ -244,6 +267,27 @@ fn candidate(c: WCandidate) -> Result<Candidate, BackendError> {
             link: LinkId(link),
             basis: basis(bs)?,
         },
+        WCandidate::SplitType {
+            ty,
+            parts,
+            basis: bs,
+        } => Candidate::SplitType(TypeSplitSpec {
+            ty: Iri::new(ty).map_err(bad)?,
+            parts: parts
+                .into_iter()
+                .map(|p| {
+                    Ok(TypeSplitPart {
+                        id: Iri::new(p.id).map_err(bad)?,
+                        facts: p
+                            .facts
+                            .into_iter()
+                            .map(|f| fact(f).map(|f| f.key()))
+                            .collect::<Result<_, BackendError>>()?,
+                    })
+                })
+                .collect::<Result<_, BackendError>>()?,
+            basis: basis(bs)?,
+        }),
         WCandidate::Split {
             individual,
             parts,
