@@ -216,9 +216,13 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ontologic_core::model::{
-        Iri, Location, ModelError, Namespace, RecordId, SplitPart, SplitSpec, TypeChange, TypeId,
-        TypeSplitPart, TypeSplitSpec,
+    use ontologic_core::{
+        Store,
+        backend::NewRecord,
+        model::{
+            Iri, Location, ModelError, Namespace, SplitPart, SplitSpec, TypeChange, TypeId,
+            TypeSplitPart, TypeSplitSpec,
+        },
     };
 
     #[test]
@@ -230,9 +234,24 @@ mod tests {
     }
 
     #[test]
-    fn candidate_details_show_facts_at_their_destinations() -> Result<(), ModelError> {
-        let new_source = Source::issue(RecordId::new("new-record")?, Location::new("L1")?);
-        let old_source = Source::issue(RecordId::new("old-record")?, Location::new("L2")?);
+    fn candidate_details_show_facts_at_their_destinations() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (new_source, old_source) = tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(async {
+                let store = Store::in_memory()?;
+                let record = store
+                    .register_record(NewRecord {
+                        body: b"new fixture fact\nold fixture fact".to_vec(),
+                        origin: "resolution-fixture.txt".into(),
+                        content_hash: "candidate-details-fixture".into(),
+                    })
+                    .await?;
+                let new_source = store.source(&record, Location::new("L1")?).await?;
+                let old_source = store.source(&record, Location::new("L2")?).await?;
+                Ok::<_, ontologic_core::Error>((new_source, old_source))
+            })?;
+        let record_link = format!("/records/{}\"", new_source.record().as_str());
         let type_id = TypeId::new("fixture")?;
         let ty = type_id.iri();
         let predicate = Iri::new("urn:fixture:attribute")?;
@@ -257,8 +276,9 @@ mod tests {
         assert!(change.contains(&format!("追加<ul><li>{}", fact(&new))));
         assert!(change.contains(&format!("取り消し<ul><li>{}", fact(&old))));
         assert!(change.contains("&lt;new&gt;"));
-        assert!(change.contains("/records/new-record"));
-        assert!(change.contains("/records/old-record"));
+        assert_eq!(change.matches(&record_link).count(), 3);
+        assert!(change.contains(" · L1</a>"));
+        assert!(change.contains(" · L2</a>"));
 
         let id = IndividualId::new(Namespace::new("fixture")?, "part")?;
         let split = describe(&Candidate::Split(SplitSpec {
