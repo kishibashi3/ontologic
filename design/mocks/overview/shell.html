@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>課題・宿題（全体の枠の見本） — モック</title>
+  <link rel="stylesheet" href="../../tokens/tokens.css">
+  <link rel="stylesheet" href="shell.css">
+  <script>
+    // モック専用: URL の #dark / #light で配色を、#menu で案件の切り替えを開いた状態を固定する（撮影用。例 #dark,menu）。実装には持ち込まない。
+    const states = location.hash.slice(1).split(",");
+    for (const t of states) if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+    document.addEventListener("DOMContentLoaded", () => {
+      if (states.includes("menu")) { document.getElementById("projects").hidden = false; document.querySelector(".project__button").setAttribute("aria-expanded", "true"); }
+    });
+  </script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-mark" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.5" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="2.5" fill="currentColor" stroke="none"/><circle cx="8" cy="15" r="2.5" fill="currentColor" stroke="none"/><path d="M5 5 15 7 8 15Z" stroke="currentColor" stroke-width="1.5" fill="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-source" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75M6 8h4.25M6 10.75h4.25"/></symbol>
+  <symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 1.75 15 14H1Z"/><path d="M8 6v3.5M8 11.75v.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v3.75M8 11v.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.6-2.9 2.6-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></symbol>
+  <symbol id="i-org" viewBox="0 0 16 16"><path d="M2.5 14V3.5l6-1.75V14M8.5 6h5v8M1.5 14h13M5 6v.01M5 8.5v.01M5 11v.01M11 8.5v.01M11 11v.01"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-task" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="m5.25 8.25 1.9 1.9 3.6-3.9"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 16 16"><path d="M3.5 14.25V2h8.25l-1.75 3 1.75 3H3.5"/></symbol>
+  <symbol id="i-types" viewBox="0 0 16 16"><path d="m8 1.75 6.25 3.25L8 8.25 1.75 5Z"/><path d="m1.75 8 6.25 3.25L14.25 8M1.75 11 8 14.25 14.25 11"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 16 16"><path d="M5 3.5h8.5M5 8h8.5M5 12.5h8.5M2.25 3.5v.01M2.25 8v.01M2.25 12.5v.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.75 3.75h4.5l1.5 1.75h6.5v7.75H1.75Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.75h5.5L12.25 4.5v9.75H4Z"/><path d="M9.5 1.75V4.5h2.75"/></symbol>
+  <symbol id="i-run" viewBox="0 0 16 16"><path d="M8 1.75v2.5M8 11.75v2.5M1.75 8h2.5M11.75 8h2.5M3.6 3.6l1.75 1.75M10.65 10.65l1.75 1.75M3.6 12.4l1.75-1.75M10.65 5.35l1.75-1.75"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/></symbol>
+  <symbol id="i-block" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m3.6 3.6 8.8 8.8"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M2.75 8h10.5M9 3.75 13.25 8 9 12.25"/></symbol>
+  <symbol id="i-gate" viewBox="0 0 16 16"><path d="M2.25 14V3.25h11.5V14M2.25 7h11.5M8 7v7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2.1-2.1a2.75 2.75 0 0 0-3.9-3.9l-.85.85M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2.1 2.1a2.75 2.75 0 0 0 3.9 3.9l.85-.85"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 16 16"><path d="M9.75 3.4a2.75 2.75 0 0 1 3 4.45l-1.6 1.6M6.25 12.6a2.75 2.75 0 0 1-3-4.45l1.6-1.6M2 2l12 12"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.25 3 2.25 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.75 6.5-4.75S14.5 8 14.5 8s-2.4 4.75-6.5 4.75S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7.25" rx="1.5"/><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 16 16"><path d="M3 2.25v11.5M3 5h4.5M3 10.5h4.5"/><rect x="8.5" y="3" width="5.25" height="4" rx="1"/><rect x="8.5" y="8.5" width="5.25" height="4" rx="1"/></symbol>
+  <symbol id="i-split" viewBox="0 0 16 16"><path d="M8 14V8M8 8 3.5 3.5M8 8l4.5-4.5M3.5 6.5v-3h3M12.5 6.5v-3h-3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+<div class="app app--with-source">
+<nav class="rail" aria-label="目次">
+  <div class="project">
+    <button class="project__button" type="button" aria-expanded="false" aria-controls="projects">
+      <span class="project__name">基幹システム更新</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+      <span class="project__path">~/案件/基幹システム更新</span>
+    </button>
+    <ul class="menu" id="projects" hidden>
+      <li><a href="#" aria-current="true"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>基幹システム更新</span><span class="menu__sub">~/案件/基幹システム更新</span></a></li>
+      <li><a href="#"><span></span><span>物流センター移転</span><span class="menu__sub">~/案件/物流センター移転</span></a></li>
+      <li><a href="#"><span></span><span>人事制度の改定支援</span><span class="menu__sub">~/案件/人事制度の改定支援</span></a></li>
+      <li><hr></li>
+      <li><button type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>別のディレクトリを開く</span></button></li>
+    </ul>
+  </div>
+  <div class="toc"><section class="toc__group" aria-labelledby="g-見る"><h2 id="g-見る">見る</h2><ul><li><a href="#dashboard"><svg class="icon" aria-hidden="true"><use href="#i-types"/></svg><span>案件ダッシュボード</span></a></li><li><a href="#work" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg><span>課題・宿題</span><span class="count count--quiet">6</span></a></li><li><a href="#decisions"><svg class="icon" aria-hidden="true"><use href="#i-decision"/></svg><span>決定事項</span><span class="count count--quiet">4</span></a></li><li><a href="#people"><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><span>関係者</span><span class="count count--quiet">9</span></a></li><li><a href="#wbs"><svg class="icon" aria-hidden="true"><use href="#i-tree"/></svg><span>WBS</span></a></li></ul></section><section class="toc__group" aria-labelledby="g-作業"><h2 id="g-作業">作業</h2><ul><li><a href="#ingest"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>取り込み</span></a></li><li><a href="#resolve"><svg class="icon" aria-hidden="true"><use href="#i-gate"/></svg><span>問題解決</span><span class="count"><span class="visually-hidden">未解決 </span>3<span class="visually-hidden"> 件</span></span></a></li></ul></section><section class="toc__group" aria-labelledby="g-渡す"><h2 id="g-渡す">渡す</h2><ul><li><a href="#review"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>確認専用</span></a></li></ul></section></div>
+  <div class="rail__foot">
+    <button class="search-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>記録を検索<kbd>/</kbd></button>
+    <p class="ledger-version"><span>語彙の版</span><strong>128</strong></p>
+  </div>
+</nav>
+<div class="main">
+<header class="crumbs"><nav aria-label="いまの場所"><ol><li><a href="#dashboard">基幹システム更新</a></li><li>見る</li><li aria-current="page">課題・宿題</li></ol></nav><span class="spacer"></span><a class="back" href="#dashboard"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>案件ダッシュボードに戻る</a></header>
+<main class="page">
+  <div class="title"><h1>課題・宿題</h1><p>誰が、何を、いつまでに。確定した事実だけを並べる</p></div>
+  <div class="waiting" role="status"><svg class="icon" aria-hidden="true"><use href="#i-pending"/></svg><span class="waiting__item">確定を待つ提案 <strong>7</strong> 件</span><span class="waiting__item">未解決の問題 <strong>3</strong> 件</span><span class="spacer"></span><a class="button" href="#resolve"><svg class="icon" aria-hidden="true"><use href="#i-gate"/></svg>問題解決で確かめる</a></div>
+  <section class="sheet" aria-labelledby="work-h">
+    <div class="sheet__head"><h2 id="work-h">一覧</h2><span class="count">6 件</span><span class="spacer"></span><span class="sheet__note">期限の近い順</span></div>
+    <table class="ledger" aria-labelledby="work-h">
+      <thead><tr><th class="c-open"><span class="visually-hidden">開く</span></th><th class="c-kind">種類</th><th>内容</th><th class="c-person">担当</th><th class="c-date">期限</th><th class="c-seal">確定</th><th class="c-source">出典</th></tr></thead>
+      <tbody>
+<tr>
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w0" aria-label="見積書の改訂版を先方に送る の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">宿題</td>
+  <td data-label="内容">見積書の改訂版を先方に送る</td>
+  <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">営業本部</span>田中</span></td>
+  <td class="c-date" data-label="期限"><span class="num">2026-12-18</span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-09 に確定">山本</span><span class="seal-date" aria-hidden="true">12-09</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">55 行</span></button></td>
+</tr>
+<tr class="detail" id="w0" hidden><td colspan="7"></td></tr>
+<tr class="is-open">
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="true" aria-controls="w1" aria-label="移行データの文字コードを確認する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">課題</td>
+  <td data-label="内容">移行データの文字コードを確認する</td>
+  <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">情報システム部</span>佐藤</span></td>
+  <td class="c-date" data-label="期限"><span class="num">2026-12-17</span><a class="conflict-flag" href="#resolve"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>食い違いあり</a></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-10 に確定">山本</span><span class="seal-date" aria-hidden="true">12-10</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="true" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">41 行</span></button><span class="src-more">ほか 1 件</span></td>
+</tr>
+<tr class="detail" id="w1"><td colspan="7"><dl class="fields">
+<dt>内容</dt><dd>移行データの文字コードを確認する <button class="src" type="button" aria-expanded="true" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">41 行</span></button></dd>
+<dt>担当</dt><dd><span class="who"><span class="who__ns">情報システム部</span>佐藤</span> <button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">42 行</span></button></dd>
+<dt>期限</dt><dd><span class="num">2026-12-17</span> <button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">42 行</span></button><a class="conflict-flag" href="#resolve"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert"/></svg>課題管理表では 2026-12-20。問題解決で決める</a></dd>
+<dt>確定</dt><dd><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 2026-12-10 14:02 に確定">山本</span><span class="seal-date" aria-hidden="true">2026-12-10 14:02</span></span><span class="muted">根拠: 定例 12-05 の 41〜42 行</span></dd>
+</dl></td></tr>
+<tr>
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w2" aria-label="帳票の出力形式を PDF に統一するかを決める の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">課題</td>
+  <td data-label="内容">帳票の出力形式を PDF に統一するかを決める</td>
+  <td class="c-person" data-label="担当"><span class="none">記録なし</span></td>
+  <td class="c-date" data-label="期限"><span class="none">記録なし</span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="高橋 が 12-11 に確定">高橋</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-05<span class="src__loc">63 行</span></button></td>
+</tr>
+<tr class="detail" id="w2" hidden><td colspan="7"></td></tr>
+<tr>
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w3" aria-label="テスト環境の申請書を提出する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">宿題</td>
+  <td data-label="内容">テスト環境の申請書を提出する</td>
+  <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">情報システム部</span>鈴木</span></td>
+  <td class="c-date" data-label="期限"><span class="num">2026-12-12</span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 12-10<span class="src__loc">8 行</span></button></td>
+</tr>
+<tr class="detail" id="w3" hidden><td colspan="7"></td></tr>
+<tr>
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w4" aria-label="旧システムの帳票 214 種のうち、移行しないものの一覧を作る。業務部門の確認を得てから、利用者へ代わりの手段を知らせる の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">課題</td>
+  <td data-label="内容">旧システムの帳票 214 種のうち、移行しないものの一覧を作る。業務部門の確認を得てから、利用者へ代わりの手段を知らせる</td>
+  <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">業務部</span>高橋</span></td>
+  <td class="c-date" data-label="期限"><span class="num">2026-12-24</span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="山本 が 12-11 に確定">山本</span><span class="seal-date" aria-hidden="true">12-11</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>課題管理表<span class="src__loc">課題 E12</span></button><span class="src-more">ほか 2 件</span></td>
+</tr>
+<tr class="detail" id="w4" hidden><td colspan="7"></td></tr>
+<tr>
+  <td class="c-open"><button class="open-button" type="button" aria-expanded="false" aria-controls="w5" aria-label="関係者一覧を更新する の詳細"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></td>
+  <td class="c-kind" data-label="種類">宿題</td>
+  <td data-label="内容">関係者一覧を更新する</td>
+  <td class="c-person" data-label="担当"><span class="who"><span class="who__ns">PMO</span>山本</span></td>
+  <td class="c-date" data-label="期限"><span class="num">2026-12-15</span></td>
+  <td class="c-seal" data-label="確定"><span class="seal-cell"><span class="seal" role="img" aria-label="高橋 が 12-08 に確定">高橋</span><span class="seal-date" aria-hidden="true">12-08</span></span></td>
+  <td class="c-source" data-label="出典"><button class="src" type="button" aria-expanded="false" aria-controls="source-page"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-source"/></svg>定例 11-28<span class="src__loc">30 行</span></button></td>
+</tr>
+<tr class="detail" id="w5" hidden><td colspan="7"></td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</div>
+<aside class="source-page" id="source-page" aria-labelledby="sp-title">
+  <div class="source-page__head">
+    <span class="source-page__kicker">原文</span>
+    <h2 class="source-page__title" id="sp-title">議事録/2026-12-05_定例.md</h2>
+    <button class="button button--quiet button--icon source-page__close" type="button" aria-label="原文のパネルを閉じる（Esc）"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <p class="source-page__meta"><span class="ok"><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check"/></svg> 現行の版</span><span>記録 <span class="id">8b71d0aa9f3e</span></span><span>取り込み 2026-12-09 10:14</span></p>
+  </div>
+  <p class="source-page__cites"><span class="muted">引いている行</span><strong>41 行</strong><strong>42 行</strong></p>
+  <ol class="lines" aria-label="原文 36〜45 行"><li><span>36</span><span>## 移行</span></li><li><span>37</span><span></span></li><li><span>38</span><span>- 旧システムからのデータ移行は 2 月の第 2 週に行う。</span></li><li><span>39</span><span>- 移行の手順書は情報システム部が作る。</span></li><li><span>40</span><span></span></li><li class="is-cited"><span>41</span><span>課題: 移行データの文字コードを確認する</span></li><li class="is-cited"><span>42</span><span>担当: 情報システム部 佐藤　期限: 2026-12-17</span></li><li><span>43</span><span></span></li><li><span>44</span><span>補足: 旧システムは Shift_JIS、新システムは UTF-8。</span></li><li><span>45</span><span>外字が 30 字ほどある。</span></li></ol>
+  <div class="source-page__foot"><a href="#record">全文を開く</a></div>
+</aside>
+</div>
+</body>
+</html>

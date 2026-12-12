@@ -5,17 +5,14 @@
  * 参照するのは tokens.css の役割の層と部品の層だけ（--p-* の素の値は参照しない）。
  */
 @import url("../dashboard/mock.css");
+@import url("../overview/shell.css");
 
-/* ---------- 上の帯の画面の切り替え（全画面で共通にする予定の部品） ---------- */
-
-.nav { display: flex; align-self: stretch; gap: var(--space-inline-xs); margin-left: var(--space-inline-sm); }
-.nav a {
-  display: flex; align-items: center; padding: 0 var(--space-inline-md);
-  color: var(--color-text-muted); font-size: var(--text-small);
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
+.main > .page { margin: 0; }
+.crumbs .back[hidden] { display: none; }
+@media (max-width: 550px) {
+  .crumbs:has(.back:not([hidden])) { flex-wrap: wrap; height: auto; min-height: 40px; }
+  .crumbs .spacer { display: none; }
 }
-.nav a:hover { color: var(--color-text-default); text-decoration: none; background: var(--color-bg-hover); }
-.nav a[aria-current="page"] { color: var(--color-text-default); font-weight: var(--font-weight-medium); border-bottom-color: var(--color-accent-fill); }
 
 /* ---------- 手順の番号つきのカードの見出し ---------- */
 
@@ -108,7 +105,7 @@
 /* ---------- 3. 抽出 ---------- */
 
 .aside { display: grid; gap: var(--space-stack-lg); align-content: start; position: sticky; top: calc(var(--topbar-height) + var(--space-stack-lg)); }
-@media (max-width: 1100px) { .aside { position: static; } }
+@media (max-width: 1199px) { .aside { position: static; } }
 
 .picked > li { display: flex; align-items: center; gap: var(--space-inline-sm); min-height: var(--row-compact); border-bottom: var(--stroke-hairline) solid var(--color-border-subtle); }
 .picked > li:last-child { border-bottom: 0; }
@@ -142,7 +139,7 @@
 /* 提案は確定と取り違えないよう、点線の時計のアイコンと「提案」の列で示す */
 .proposal-id {
   display: inline-flex; align-items: center; gap: var(--space-inline-xs);
-  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-accent-text); white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-proposal-text); white-space: nowrap;
 }
 .proposer { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-muted); overflow-wrap: anywhere; }
 
@@ -164,11 +161,10 @@
 
 /* ---------- 狭い画面 ---------- */
 
-@media (max-width: 1100px) {
+@media (max-width: 1199px) {
   .layout--ingest { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .nav { display: none; }
   .mount { grid-template-columns: minmax(0, 1fr); }
   .table td.col-check { grid-column: 1; grid-row: 1 / span 6; align-self: start; padding: var(--space-inline-xs) 0 0 var(--space-inline-md); }
   .table td.col-state, .table td.col-record, .table td.col-size, .table td.col-id, .table td.col-kind, .table td.col-person { grid-column: 2; width: auto; text-align: left; }
@@ -178,3 +174,14 @@
 }
 .table .col-id { width: 80px; white-space: nowrap; }
 @media (max-width: 860px) { .state[style*="span 2"] { grid-column: auto !important; } }
+
+/* 目次を表示するときも、ファイル名とエラー文の幅を確保する。 */
+@media (min-width: 1200px) {
+  .table[aria-labelledby="files-h"] { table-layout: fixed; }
+  .table[aria-labelledby="files-h"] :is(th, td) { padding-inline: var(--space-inline-sm); }
+  .table[aria-labelledby="files-h"] .col-size { width: 72px; white-space: nowrap; }
+  .table[aria-labelledby="files-h"] .col-date { width: 100px; }
+  .table[aria-labelledby="files-h"] .col-state { width: 128px; }
+  .table[aria-labelledby="files-h"] .col-record { width: 128px; }
+}
+#candidates { scroll-margin-top: calc(var(--topbar-height) + var(--space-inline-md)); }

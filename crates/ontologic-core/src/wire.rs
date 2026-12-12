@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::{BackendError, RawBasis, RawSource};
 use crate::model::{
     Basis, Candidate, Fact, IndividualId, Iri, LinkId, Literal, Location, Namespace, RecordId,
-    Source, Term, TypeChange, TypeId,
+    Source, SplitPart, SplitSpec, Term, TypeChange, TypeId,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +68,17 @@ enum WCandidate {
         link: u64,
         basis: WBasis,
     },
+    Split {
+        individual: WInd,
+        parts: Vec<WPart>,
+        basis: WBasis,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct WPart {
+    id: WInd,
+    facts: Vec<WFact>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,6 +159,18 @@ fn w_candidate(c: &Candidate) -> WCandidate {
             link: link.0,
             basis: w_basis(basis),
         },
+        Candidate::Split(s) => WCandidate::Split {
+            individual: w_ind(&s.individual),
+            parts: s
+                .parts
+                .iter()
+                .map(|p| WPart {
+                    id: w_ind(&p.id),
+                    facts: p.facts.iter().map(|k| w_fact(k.fact())).collect(),
+                })
+                .collect(),
+            basis: w_basis(&s.basis),
+        },
     }
 }
 
@@ -221,6 +244,27 @@ fn candidate(c: WCandidate) -> Result<Candidate, BackendError> {
             link: LinkId(link),
             basis: basis(bs)?,
         },
+        WCandidate::Split {
+            individual,
+            parts,
+            basis: bs,
+        } => Candidate::Split(SplitSpec {
+            individual: ind(individual)?,
+            parts: parts
+                .into_iter()
+                .map(|p| {
+                    Ok(SplitPart {
+                        id: ind(p.id)?,
+                        facts: p
+                            .facts
+                            .into_iter()
+                            .map(|f| fact(f).map(|f| f.key()))
+                            .collect::<Result<_, BackendError>>()?,
+                    })
+                })
+                .collect::<Result<_, BackendError>>()?,
+            basis: basis(bs)?,
+        }),
     })
 }
 

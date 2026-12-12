@@ -1,7 +1,7 @@
 //! バックエンドの適合試験（`docs/library-api.md` §7.4）。
 //!
 //! 特定のバックエンドに依らない関数として書く。`conformance(|| MyBackend::new()).await` で、`Backend` の契約
-//! 1〜9 と、`Store` が担保する不変条件（出典・分離・人の確認・衝突）を確かめる。同じ関数に、別のバックエンド
+//! 1〜10 と、`Store` が担保する不変条件（出典・分離・人の確認・衝突）を確かめる。同じ関数に、別のバックエンド
 //! （SQLite のアダプタなど）をそのまま通す。失敗は `panic!` で示す。
 //!
 //! ランタイムに依らない。バックエンドの future が `await` を挟まずに終わるなら、`block_on` で足りる。
@@ -17,11 +17,11 @@ use crate::backend::{
 use crate::error::Error;
 use crate::model::{
     Actor, ActorId, Approver, Basis, Candidate, ConflictId, Fact, IndividualId, Iri, Literal,
-    Location, ModelError, Namespace, ProposalId, RecordId, Source, Term, TypeChange, TypeId,
-    VersionNo,
+    Location, ModelError, Namespace, ProposalId, RecordId, Source, SplitPart, SplitSpec, Term,
+    TypeChange, TypeId, VersionNo,
 };
 use crate::store::{ConflictPolicy, PolicyOutcome, Store};
-use crate::view::Resolution;
+use crate::view::{Resolution, SourceSelector, SplitRule};
 
 /// ランタイム無しで future を最後まで進める。`Pending` を返さずに終わる future 専用（バックエンドが
 /// 実行器に処理を渡す場合は、そのランタイムの `block_on` を使う）。
@@ -165,6 +165,15 @@ pub async fn conformance<B: Backend + 'static>(make: impl Fn() -> B + Sync) {
     apply_rejects_unregistered_source(&make).await;
     concurrent_confirms_keep_one_active_row(&make).await;
     export_keeps_sources(&new().await).await;
+    export_statements_read_back(&new().await).await;
+    export_layers_links_history(&new().await).await;
+    export_type_change_facts_are_separate_nodes(&new().await).await;
+    split_routes_facts_by_source(&new().await).await;
+    split_rejections(&new().await).await;
+    split_keeps_original_and_guards_later_writes(&new().await).await;
+    split_is_atomic_at_apply(&new().await).await;
+    split_candidates_in_one_proposal(&new().await).await;
+    split_part_seen_only_as_object_or_link_end(&new().await).await;
 }
 
 async fn source_is_required<B: Backend>(c: &Ctx<B>) {
@@ -187,6 +196,13 @@ async fn source_is_required<B: Backend>(c: &Ctx<B>) {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].fact.object(), &Term::NoRecord);
     assert_eq!(rows[0].fact.source().record(), &rid("r1"));
+    // 登録済みかだけを本文を読まずに返し、`record` と食い違わない（#194）
+    for id in ["r1", "none"] {
+        let exists = amust(c.store.backend().record_exists(&rid(id))).await;
+        let found = amust(c.store.backend().record(&rid(id))).await.is_some();
+        assert_eq!(exists, found, "record_exists と record が食い違う: {id}");
+        assert_eq!(exists, id == "r1");
+    }
 }
 
 async fn proposal_and_confirmation_are_separate<B: Backend>(c: &Ctx<B>) {
@@ -855,6 +871,7 @@ async fn apply_contracts<B: Backend>(c: &Ctx<B>) {
         retract_facts: vec![],
         claims: vec![],
         revokes: vec![],
+        splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
@@ -1012,6 +1029,7 @@ async fn apply_rejects_unregistered_source<B: Backend + 'static>(make: &(impl Fn
         retract_facts: vec![],
         claims: vec![],
         revokes: vec![],
+        splits: vec![],
         resolve_conflicts: vec![],
         guards: vec![],
     };
@@ -1106,4 +1124,1210 @@ async fn export_keeps_sources<B: Backend>(c: &Ctx<B>) {
         // 取り下げたあとの最新には、その事実が出ない
         assert!(!String::from_utf8_lossy(&now).contains("田中"));
     }
+}
+
+/// 書き出しを標準の読み手（Oxigraph の `RdfParser`）で読み戻し、事実ごとの出典・「記録なし」の印・
+/// 断定の有無を取り出す（#22 提案 1・3）。Turtle・JSON-LD（単一グラフ）には断定の三つ組を入れない。
+async fn export_statements_read_back<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{JsonLdProfileSet, RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let a = c.ind("A", "tanaka");
+    let name = c.fact(&a, "name", "田中", "p.1").await;
+    let nr = Fact::new(
+        a.iri(),
+        iri("urn:test:assignee"),
+        Term::NoRecord,
+        c.src("r1", "p.2").await,
+    );
+    c.propose_confirm(vec![
+        Candidate::AddFact(name.clone()),
+        Candidate::AddFact(nr),
+    ])
+    .await;
+    for (fmt, rf, graphs) in [
+        (ExportFormat::Turtle, RdfFormat::Turtle, false),
+        (
+            ExportFormat::JsonLd,
+            RdfFormat::JsonLd {
+                profile: JsonLdProfileSet::empty(),
+            },
+            false,
+        ),
+        (ExportFormat::TriG, RdfFormat::TriG, true),
+    ] {
+        let bytes = amust(c.store.export(fmt, None)).await;
+        let g = must(OxStore::new());
+        must(g.load_from_slice(RdfParser::from_format(rf), bytes.as_slice()));
+        let n = |s: &str| NamedNodeRef::new_unchecked(s).into_owned();
+        let stmt = n(&format!("{RDF}Statement"));
+        let rdf_type = n(&format!("{RDF}type"));
+        let objs = |s: &oxigraph::model::NamedNode, p: &str| -> Vec<T> {
+            g.quads_for_pattern(Some(s.into()), Some(n(p).as_ref()), None, None)
+                .map(|q| must(q).object)
+                .collect()
+        };
+        let rows: Vec<_> = g
+            .quads_for_pattern(
+                None,
+                Some(rdf_type.as_ref()),
+                Some(stmt.as_ref().into()),
+                None,
+            )
+            .map(|q| match must(q).subject {
+                oxigraph::model::NamedOrBlankNode::NamedNode(x) => x,
+                other => panic!("行が名前つきでない: {other}"),
+            })
+            .collect();
+        assert_eq!(rows.len(), 2, "{fmt:?}");
+        let mut seen_no_record = false;
+        for r in &rows {
+            // 事実ごとに、出典の記録と位置を持つ
+            let src = objs(r, &format!("{EX}source"));
+            assert_eq!(src.len(), 1, "{fmt:?}");
+            let T::NamedNode(src) = &src[0] else {
+                panic!("出典が IRI でない")
+            };
+            let rec = objs(src, &format!("{EX}record"));
+            assert_eq!(rec.len(), 1);
+            assert!(rec[0].to_string().contains("r1"), "{fmt:?}");
+            assert_eq!(objs(src, &format!("{EX}location")).len(), 1);
+            assert_eq!(objs(r, &format!("{EX}introduced")).len(), 1);
+            let o = objs(r, &format!("{RDF}object"));
+            assert_eq!(o.len(), 1);
+            if o[0].to_string() == format!("<{EX}NoRecord>") {
+                seen_no_record = true;
+                // 「記録なし」は専用の印で、空リテラルではない
+                assert_eq!(
+                    objs(&n(&format!("{EX}NoRecord")), &format!("{RDF}type")),
+                    vec![T::NamedNode(n(&format!("{EX}NoRecordMarker")))]
+                );
+            }
+        }
+        assert!(seen_no_record, "{fmt:?}");
+        // 断定の三つ組（主語 test:name 田中）が、グラフの無い形式には出ない
+        let asserted = g
+            .quads_for_pattern(None, Some(n("urn:test:name").as_ref()), None, None)
+            .count();
+        assert_eq!(asserted, usize::from(graphs), "{fmt:?}");
+    }
+}
+
+/// 層・接続・履歴・版の書き出し（#22 提案 2・4）。提案は断定せず、接続は `owl:sameAs` にせず、
+/// 履歴の入口から取り下げ済みの行と取り消した接続が読み戻せる。
+#[allow(
+    clippy::too_many_lines,
+    reason = "書き出しの層ごとの部品を 1 か所で読めるようにする"
+)]
+async fn export_layers_links_history<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{JsonLdProfileSet, RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNode, NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let a = c.ind("A", "tanaka");
+    let b = c.ind("B", "tanaka");
+    let d = c.ind("D", "tanaka");
+    let name = c.fact(&a, "name", "田中", "p.1").await;
+    let age = c.fact(&a, "age", "40", "p.2").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(name.clone()),
+        Candidate::AddFact(age),
+    ])
+    .await; // v1
+    c.propose_confirm(vec![Candidate::Retract {
+        key: name.key(),
+        basis: c.src("r2", "p.9").await,
+    }])
+    .await; // v2
+    let basis = Basis::Source(c.src("r1", "p.3").await);
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: a.clone(),
+        b: b.clone(),
+        basis: basis.clone(),
+    }])
+    .await; // v3
+    let link1 = amust(c.store.links(active(), None)).await[0].id;
+    c.propose_confirm(vec![Candidate::RevokeIdentity {
+        link: link1,
+        basis: Basis::Statement("別人".into()),
+    }])
+    .await; // v4
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: a.clone(),
+        b: d.clone(),
+        basis: basis.clone(),
+    }])
+    .await; // v5
+    // 開いた提案（確定していない）
+    let open = c.fact(&a, "proposedp", "未確認", "p.4").await;
+    amust(c.store.propose(
+        &c.alice,
+        vec![
+            Candidate::AddFact(open),
+            Candidate::ClaimIdentity {
+                a: b.clone(),
+                b: d.clone(),
+                basis: Basis::Statement("同じ人".into()),
+            },
+        ],
+    ))
+    .await;
+
+    let n = |s: &str| NamedNodeRef::new_unchecked(s).into_owned();
+    let load = |bytes: &[u8], rf: RdfFormat| {
+        let g = must(OxStore::new());
+        must(g.load_from_slice(RdfParser::from_format(rf), bytes));
+        g
+    };
+    let of_type = |g: &OxStore, cls: &str| -> Vec<NamedNode> {
+        g.quads_for_pattern(
+            None,
+            Some(n(&format!("{RDF}type")).as_ref()),
+            Some(n(&format!("{EX}{cls}")).as_ref().into()),
+            None,
+        )
+        .map(|q| match must(q).subject {
+            oxigraph::model::NamedOrBlankNode::NamedNode(x) => x,
+            other => panic!("名前つきでない: {other}"),
+        })
+        .collect()
+    };
+    let int_of = |g: &OxStore, s: &NamedNode, p: &str| -> Vec<String> {
+        g.quads_for_pattern(
+            Some(s.into()),
+            Some(n(&format!("{EX}{p}")).as_ref()),
+            None,
+            None,
+        )
+        .map(|q| match must(q).object {
+            T::Literal(l) => l.value().to_string(),
+            o => panic!("{o}"),
+        })
+        .collect()
+    };
+
+    for (fmt, rf, graphs) in [
+        (ExportFormat::Turtle, RdfFormat::Turtle, false),
+        (
+            ExportFormat::JsonLd,
+            RdfFormat::JsonLd {
+                profile: JsonLdProfileSet::empty(),
+            },
+            false,
+        ),
+        (ExportFormat::TriG, RdfFormat::TriG, true),
+        (ExportFormat::NQuads, RdfFormat::NQuads, true),
+    ] {
+        let now = amust(c.store.export(fmt, None)).await;
+        let past = amust(c.store.export(fmt, Some(VersionNo(1)))).await;
+        let hist = amust(c.store.export_history(fmt)).await;
+        // どのファイルにも、同一性を導く OWL の語が無い（規範の核 第 4 項）
+        for bytes in [&now, &past, &hist] {
+            let t = String::from_utf8_lossy(bytes);
+            assert!(
+                !t.contains("sameAs") && !t.contains("FunctionalProperty"),
+                "{fmt:?}"
+            );
+            assert!(
+                !t.contains("InverseFunctional") && !t.contains("hasKey"),
+                "{fmt:?}"
+            );
+        }
+
+        // いまの断面
+        let g = load(&now, rf);
+        let confirmed = of_type(&g, "ConfirmedFact");
+        assert_eq!(confirmed.len(), 1, "{fmt:?}"); // 取り下げ済みの 田中 は含めない
+        assert!(confirmed[0].as_str().contains(":e:row:"));
+        let proposed = of_type(&g, "ProposedFact");
+        assert_eq!(proposed.len(), 1, "{fmt:?}");
+        assert!(proposed[0].as_str().contains(":e:proposal:"));
+        assert!(!proposed[0].as_str().contains(":e:row:"));
+        assert!(!confirmed.contains(&proposed[0])); // 提案と確定は別のノード
+        assert_eq!(int_of(&g, &proposed[0], "proposalState"), vec!["Open"]);
+        assert_eq!(of_type(&g, "ProposedIdentityClaim").len(), 1, "{fmt:?}");
+        let links = of_type(&g, "IdentityLink");
+        assert_eq!(links.len(), 1, "{fmt:?}"); // 取り消した接続は含めない
+        assert!(int_of(&g, &links[0], "revoked").is_empty());
+        // 提案の段階の主張は接続にならない（接続は確定した 1 本だけ）
+        let doc = n("urn:ontologic:e:export");
+        assert_eq!(int_of(&g, &doc, "asOfVersion"), vec!["5"], "{fmt:?}");
+        // 提案の事実は断定の三つ組に出ない。確定した事実は、グラフのある形式にだけ出る
+        let asserted = |g: &OxStore, p: &str| {
+            g.quads_for_pattern(None, Some(n(p).as_ref()), None, None)
+                .count()
+        };
+        assert_eq!(asserted(&g, "urn:test:proposedp"), 0, "{fmt:?}");
+        assert_eq!(asserted(&g, "urn:test:age"), usize::from(graphs), "{fmt:?}");
+        if graphs {
+            // 層は名前つきグラフにも分かれる
+            let in_layer = |cls: &str, layer: &str| {
+                let node = of_type(&g, cls).remove(0);
+                g.quads_for_pattern(
+                    Some((&node).into()),
+                    None,
+                    None,
+                    Some(n(&format!("urn:ontologic:layer:{layer}")).as_ref().into()),
+                )
+                .count()
+                    > 0
+            };
+            assert!(in_layer("ConfirmedFact", "confirmed"));
+            assert!(in_layer("ProposedFact", "proposed"));
+        }
+
+        // 往復: 行の値が、保存した値と同じに読み戻せる
+        let stored = amust(c.store.facts(&FactQuery::default(), None)).await;
+        assert_eq!(stored.len(), 1);
+        let row = &confirmed[0];
+        assert_eq!(
+            int_of(&g, row, "introduced"),
+            vec![stored[0].introduced.0.to_string()]
+        );
+        assert_eq!(
+            int_of(&g, row, "change"),
+            vec![stored[0].change.0.to_string()]
+        );
+        assert!(int_of(&g, row, "retracted").is_empty());
+
+        // 版を指定した書き出しは、確定層だけで、版が書かれる
+        let gp = load(&past, rf);
+        assert_eq!(int_of(&gp, &doc, "asOfVersion"), vec!["1"], "{fmt:?}");
+        assert_eq!(of_type(&gp, "ConfirmedFact").len(), 2, "{fmt:?}");
+        assert!(of_type(&gp, "ProposedFact").is_empty());
+        assert!(of_type(&gp, "ProposedIdentityClaim").is_empty());
+        // 版 1 より後の取り下げ（版 2）は書かない
+        for r in of_type(&gp, "ConfirmedFact") {
+            assert!(int_of(&gp, &r, "retracted").is_empty(), "{fmt:?}");
+        }
+        // 版 3 の断面: 版 4 の取り消しは書かない
+        let g3 = load(&amust(c.store.export(fmt, Some(VersionNo(3)))).await, rf);
+        let links3 = of_type(&g3, "IdentityLink");
+        assert_eq!(links3.len(), 1, "{fmt:?}");
+        assert!(int_of(&g3, &links3[0], "revoked").is_empty(), "{fmt:?}");
+        // まだ無い版はエラー
+        assert!(
+            c.store.export(fmt, Some(VersionNo(6))).await.is_err(),
+            "{fmt:?}"
+        );
+
+        // 履歴: 取り下げ済みの行と取り消した接続が読み戻せる。提案は含まず、どの行も断定しない
+        let gh = load(&hist, rf);
+        let rows = of_type(&gh, "ConfirmedFact");
+        assert_eq!(rows.len(), 2, "{fmt:?}");
+        let retracted: Vec<_> = rows
+            .iter()
+            .filter(|r| !int_of(&gh, r, "retracted").is_empty())
+            .collect();
+        assert_eq!(retracted.len(), 1, "{fmt:?}");
+        assert_eq!(int_of(&gh, retracted[0], "retracted"), vec!["2"]);
+        assert_eq!(of_type(&gh, "IdentityLink").len(), 2, "{fmt:?}");
+        let revoked = of_type(&gh, "IdentityLink")
+            .into_iter()
+            .filter(|l| !int_of(&gh, l, "revoked").is_empty())
+            .count();
+        assert_eq!(revoked, 1, "{fmt:?}");
+        assert!(of_type(&gh, "ProposedFact").is_empty());
+        assert_eq!(asserted(&gh, "urn:test:name"), 0, "{fmt:?}");
+        assert_eq!(asserted(&gh, "urn:test:age"), 0, "{fmt:?}");
+        assert_eq!(int_of(&gh, &doc, "includesHistory"), vec!["true"]);
+        assert_eq!(int_of(&gh, &doc, "asOfVersion"), vec!["5"], "{fmt:?}");
+    }
+}
+
+/// `ChangeType` の提案の `add` が複数あるとき、事実ごとに別のノードで書き出す（混ざると別々の事実が 1 つの主張になる）。
+async fn export_type_change_facts_are_separate_nodes<B: Backend>(c: &Ctx<B>) {
+    use crate::backend::ExportFormat;
+    use oxigraph::io::{RdfFormat, RdfParser};
+    use oxigraph::model::{NamedNodeRef, Term as T};
+    use oxigraph::store::Store as OxStore;
+
+    const EX: &str = "urn:ontologic:export#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let t = tid("Task");
+    let mk = |v: &str, s| {
+        Fact::new(
+            t.iri(),
+            iri("urn:test:property"),
+            Term::Literal(Literal::Plain(v.into())),
+            s,
+        )
+    };
+    let f0 = mk("old", c.src("r1", "p.0").await);
+    c.propose_confirm(vec![Candidate::ChangeType(TypeChange {
+        type_id: t.clone(),
+        add: vec![f0.clone()],
+        retract: vec![],
+        basis: c.src("r1", "p.0").await,
+    })])
+    .await;
+    let f1 = mk("assignee", c.src("r1", "p.1").await);
+    let f2 = mk("owner", c.src("r2", "p.2").await);
+    amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::ChangeType(TypeChange {
+            type_id: t,
+            add: vec![f1, f2],
+            retract: vec![f0.key()],
+            basis: c.src("r1", "p.1").await,
+        })],
+    ))
+    .await;
+    let bytes = amust(c.store.export(ExportFormat::Turtle, None)).await;
+    let g = must(OxStore::new());
+    must(g.load_from_slice(RdfParser::from_format(RdfFormat::Turtle), bytes.as_slice()));
+    let n = |s: String| NamedNodeRef::new_unchecked(&s).into_owned();
+    let nodes: Vec<_> = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedFact")).as_ref().into()),
+            None,
+        )
+        .map(|q| must(q).subject)
+        .collect();
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        // 各ノードの目的語は 1 つだけ
+        let objs: Vec<T> = g
+            .quads_for_pattern(
+                Some(node.as_ref()),
+                Some(n(format!("{RDF}object")).as_ref()),
+                None,
+                None,
+            )
+            .map(|q| must(q).object)
+            .collect();
+        assert_eq!(objs.len(), 1, "{node}");
+    }
+    // c:{k} は ProposedTypeChange の型を持つ
+    let tc = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedTypeChange")).as_ref().into()),
+            None,
+        )
+        .count();
+    assert_eq!(tc, 1);
+    // 取り下げ側の r:{j} にも proposedBy・proposalState がある
+    let rs: Vec<_> = g
+        .quads_for_pattern(
+            None,
+            Some(n(format!("{RDF}type")).as_ref()),
+            Some(n(format!("{EX}ProposedRetraction")).as_ref().into()),
+            None,
+        )
+        .map(|q| must(q).subject)
+        .collect();
+    assert_eq!(rs.len(), 1);
+    for p in ["proposedBy", "proposalState"] {
+        let c = g
+            .quads_for_pattern(
+                Some(rs[0].as_ref()),
+                Some(n(format!("{EX}{p}")).as_ref()),
+                None,
+                None,
+            )
+            .count();
+        assert_eq!(c, 1, "{p}");
+    }
+}
+
+// ---- 分解（#21。契約 10） ----
+
+fn obj_fact(c_src: Source, s: &IndividualId, p: &str, o: &IndividualId) -> Fact {
+    Fact::new(
+        s.iri(),
+        iri(format!("urn:test:{p}")),
+        Term::Iri(o.iri()),
+        c_src,
+    )
+}
+
+fn stmt(s: &str) -> Basis {
+    must(Basis::statement(s))
+}
+
+/// 混ざった個体を割る。出典の規則で振り分け、決まらない行は `ambiguous`、当たらない行は `unassigned`。
+/// 目的語の位置の事実と自己参照の行は部分の IRI に置き換わり、前の版の断面は変わらない。
+async fn split_routes_facts_by_source<B: Backend>(c: &Ctx<B>) {
+    let x = c.ind("A", "tanaka");
+    let (p1, p2) = (c.ind("A", "tanaka-1"), c.ind("A", "tanaka-2"));
+    let y = c.ind("A", "yamada");
+    let n1 = c.fact(&x, "name", "田中", "p.1").await; // r1
+    let n2 = c.fact(&x, "age", "40", "p.2").await; // r1
+    let m1 = Fact::new(
+        x.iri(),
+        iri("urn:test:name"),
+        Term::Literal(Literal::Plain("田中 B".into())),
+        c.src("r2", "p.1").await,
+    );
+    let m2 = Fact::new(
+        x.iri(),
+        iri("urn:test:age"),
+        Term::Literal(Literal::Plain("41".into())),
+        c.src("r2", "p.2").await,
+    );
+    let obj = obj_fact(c.src("r2", "p.3").await, &y, "boss", &x); // 目的語の位置
+    let selfref = obj_fact(c.src("r2", "p.4").await, &x, "knows", &x); // 自己参照
+    let facts = [&n1, &n2, &m1, &m2, &obj, &selfref];
+    c.propose_confirm(
+        facts
+            .iter()
+            .map(|f| Candidate::AddFact((*f).clone()))
+            .collect(),
+    )
+    .await; // v1
+    let before = amust(
+        c.store
+            .export(crate::backend::ExportFormat::NQuads, Some(VersionNo(1))),
+    )
+    .await;
+
+    // 規則: r1 全体 → p1、r2 の p.3 → p2、r2 全体 → p2 と p1（r2 の p.3 は両方に当たる）
+    let plan = amust(c.store.plan_split(
+        &x,
+        vec![
+            SplitRule {
+                part: p1.clone(),
+                source: SourceSelector::Record(rid("r1")),
+            },
+            SplitRule {
+                part: p2.clone(),
+                source: SourceSelector::Record(rid("r2")),
+            },
+            SplitRule {
+                part: p1.clone(),
+                source: SourceSelector::Location(rid("r2"), loc("p.3")),
+            },
+        ],
+    ))
+    .await;
+    // r2 の p.3 は p1・p2 の両方に当たる → ambiguous。黙って選ばない
+    assert_eq!(plan.ambiguous.len(), 1);
+    assert_eq!(plan.ambiguous[0].0, obj.key());
+    assert_eq!(plan.ambiguous[0].1.len(), 2);
+    assert!(plan.unassigned.is_empty());
+    let part_of = |id: &IndividualId| {
+        plan.spec_parts
+            .iter()
+            .find(|p| p.id == *id)
+            .map(|p| p.facts.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(part_of(&p1), vec![n1.key(), n2.key()]);
+    // 人が決めて（目的語の行は p2 へ）SplitSpec を作る。ambiguous が残るうちは提案が作れない形ではないが、
+    // 振り分けなかった行は SplitIncomplete で拒まれる（次の試験）
+    let spec = SplitSpec {
+        individual: x.clone(),
+        parts: vec![
+            SplitPart {
+                id: p1.clone(),
+                facts: vec![n1.key(), n2.key()],
+            },
+            SplitPart {
+                id: p2.clone(),
+                facts: vec![m1.key(), m2.key(), obj.key(), selfref.key()],
+            },
+        ],
+        basis: stmt("A部の田中と B部の田中が混ざっていた"),
+    };
+    let ch = c.propose_confirm(vec![Candidate::Split(spec)]).await; // v2
+    assert_eq!(ch.version, VersionNo(2));
+    assert_eq!(ch.kinds, vec![ChangeKind::Split]);
+
+    // 版 2: 元の個体には何も付かず、部分に出典・目的語つきで移っている
+    let now = |s: IndividualId| async move {
+        let q = FactQuery {
+            subject: Some(s.iri()),
+            predicate: None,
+        };
+        amust(c.store.facts(&q, None)).await
+    };
+    assert!(now(x.clone()).await.is_empty());
+    let r1: Vec<_> = now(p1.clone()).await.into_iter().map(|r| r.fact).collect();
+    assert_eq!(r1.len(), 2);
+    assert!(r1.iter().all(|f| f.source().record() == &rid("r1")));
+    let r2 = now(p2.clone()).await;
+    assert_eq!(r2.len(), 3); // name, age, 自己参照
+    assert!(r2.iter().all(|r| r.introduced == VersionNo(2)));
+    assert!(r2.iter().all(|r| r.fact.source().record() == &rid("r2")));
+    // 自己参照は、両方の位置が同じ部分になる
+    let sr = r2
+        .iter()
+        .find(|r| r.fact.predicate() == &iri("urn:test:knows"))
+        .map(|r| r.fact.clone())
+        .unwrap_or_else(|| panic!("自己参照の行が無い"));
+    assert_eq!(sr.subject(), &p2.iri());
+    assert_eq!(sr.object(), &Term::Iri(p2.iri()));
+    // 目的語の位置: y → boss → p2
+    let by = now(y.clone()).await;
+    assert_eq!(by.len(), 1);
+    assert_eq!(by[0].fact.object(), &Term::Iri(p2.iri()));
+    assert_eq!(by[0].fact.source().location(), &loc("p.3"));
+
+    // 分解の前の版は書き換わらない
+    let after = amust(
+        c.store
+            .export(crate::backend::ExportFormat::NQuads, Some(VersionNo(1))),
+    )
+    .await;
+    assert_eq!(before, after);
+    let old = amust(c.store.facts(
+        &FactQuery {
+            subject: Some(x.iri()),
+            predicate: None,
+        },
+        Some(VersionNo(1)),
+    ))
+    .await;
+    assert_eq!(old.len(), 5); // 主語の位置 4 行 + 自己参照
+    assert_eq!(c.all_facts(Some(VersionNo(1))).await, 6);
+
+    // 系譜: splits() と export_history の両方から読める
+    let recs = amust(c.store.splits(None)).await;
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].individual, x);
+    assert_eq!(recs[0].version, VersionNo(2));
+    assert_eq!(recs[0].proposed_by, aid("alice"));
+    assert_eq!(recs[0].decided_by, aid("bob"));
+    assert_eq!(recs[0].parts, vec![(p1.clone(), 2), (p2.clone(), 4)]);
+    assert!(matches!(recs[0].basis, Basis::Statement(_)));
+    assert!(amust(c.store.splits(Some(VersionNo(2)))).await.is_empty());
+    let hist = amust(c.store.export_history(crate::backend::ExportFormat::NQuads)).await;
+    let hist = String::from_utf8_lossy(&hist);
+    assert!(hist.contains("urn:ontologic:export#Split>"), "{hist}");
+    // 系譜は 1 件の Split と、部分 2 つの SplitPart で書かれる
+    assert_eq!(hist.matches("urn:ontologic:export#Split>").count(), 1);
+    assert_eq!(hist.matches("urn:ontologic:export#SplitPart>").count(), 2);
+    assert!(!hist.contains("sameAs"));
+    // 系譜は事実にならない（ConfirmedFact の行は、この試験で確定した事実の行だけ。取り下げ済みも履歴に残る。数は実測）
+    assert_eq!(
+        hist.matches("urn:ontologic:export#ConfirmedFact").count(),
+        13
+    );
+}
+
+/// 拒否: 形の誤り、振り分け漏れ、既存の個体への流し込み、提案者＝承認者、開いた衝突。どれも何も書かない。
+#[allow(
+    clippy::too_many_lines,
+    reason = "拒否の種類ごとの試験を 1 か所で読めるようにする"
+)]
+async fn split_rejections<B: Backend>(c: &Ctx<B>) {
+    let x = c.ind("A", "tanaka");
+    let (p1, p2, other) = (c.ind("A", "t1"), c.ind("A", "t2"), c.ind("A", "other"));
+    let f1 = c.fact(&x, "name", "田中", "p.1").await;
+    let f2 = c.fact(&x, "age", "40", "p.2").await;
+    let f3 = c.fact(&x, "role", "PM", "p.3").await;
+    let o1 = c.fact(&other, "name", "別人", "p.5").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(f1.clone()),
+        Candidate::AddFact(f2.clone()),
+        Candidate::AddFact(f3.clone()),
+        Candidate::AddFact(o1.clone()),
+    ])
+    .await; // v1
+    let split = |parts: Vec<SplitPart>, basis: Basis| {
+        Candidate::Split(SplitSpec {
+            individual: x.clone(),
+            parts,
+            basis,
+        })
+    };
+    let part = |id: &IndividualId, facts: Vec<&Fact>| SplitPart {
+        id: id.clone(),
+        facts: facts.into_iter().map(Fact::key).collect(),
+    };
+    let b = || stmt("混ざっている");
+    let shape = |cand: Candidate| async {
+        let r = c.store.propose(&c.alice, vec![cand]).await;
+        assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+    };
+
+    // 形の誤り（propose で拒む）
+    shape(split(vec![part(&p1, vec![&f1, &f2])], b())).await; // 部分が 1 つ
+    shape(split(vec![part(&p1, vec![&f1]), part(&p1, vec![&f2])], b())).await; // 個体の重複
+    shape(split(
+        vec![part(&p1, vec![&f1]), part(&p2, vec![&f1, &f2])],
+        b(),
+    ))
+    .await; // FactKey の重複
+    shape(split(vec![part(&p1, vec![&f1]), part(&p2, vec![&o1])], b())).await; // 元の個体に付いていない事実
+    shape(split(vec![part(&p1, vec![&f1]), part(&p2, vec![])], b())).await; // 空の部分
+    ais_err(
+        c.store.propose(
+            &c.alice,
+            vec![split(
+                vec![part(&p1, vec![&f1]), part(&p2, vec![&f2])],
+                Basis::Statement(" ".into()),
+            )],
+        ),
+        &Error::EmptyBasis,
+    )
+    .await;
+
+    // 振り分け漏れ: f3 が元の個体に残る → SplitIncomplete。何も書かれない
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![split(vec![part(&p1, vec![&f1]), part(&p2, vec![&f2])], b())],
+    ))
+    .await;
+    ais_err(
+        c.store.confirm(id, &c.approver()),
+        &Error::SplitIncomplete(vec![f3.key()]),
+    )
+    .await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert_eq!(c.all_facts(None).await, 4);
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
+
+    // 提案のあとで事実が増えた: 振り分けた時点では揃っていても、確定のときに漏れとして拒む
+    let ok = amust(c.store.propose(
+        &c.alice,
+        vec![split(
+            vec![part(&p1, vec![&f1, &f3]), part(&p2, vec![&f2])],
+            b(),
+        )],
+    ))
+    .await;
+    let f4 = c.fact(&x, "email", "t@example.com", "p.4").await;
+    c.propose_confirm(vec![Candidate::AddFact(f4.clone())])
+        .await; // v2
+    ais_err(
+        c.store.confirm(ok, &c.approver()),
+        &Error::SplitIncomplete(vec![f4.key()]),
+    )
+    .await;
+    assert_eq!(c.all_facts(None).await, 5);
+
+    // 既存の個体への流し込み（黙った統合）は拒む。取り下げ済みの事実しか無い個体でも同じ
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![split(
+            vec![part(&p1, vec![&f1, &f3, &f4]), part(&other, vec![&f2])],
+            b(),
+        )],
+    ))
+    .await;
+    ais_err(
+        c.store.confirm(id, &c.approver()),
+        &Error::PartExists(other.clone()),
+    )
+    .await;
+    c.propose_confirm(vec![Candidate::Retract {
+        key: o1.key(),
+        basis: c.src("r2", "p.9").await,
+    }])
+    .await; // v3
+    let id2 = amust(c.store.propose(
+        &c.alice,
+        vec![split(
+            vec![part(&p1, vec![&f1, &f3, &f4]), part(&other, vec![&f2])],
+            b(),
+        )],
+    ))
+    .await;
+    ais_err(
+        c.store.confirm(id2, &c.approver()),
+        &Error::PartExists(other.clone()),
+    )
+    .await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(3));
+
+    // 提案者と承認者が同じ
+    let good = || {
+        split(
+            vec![part(&p1, vec![&f1, &f3, &f4]), part(&p2, vec![&f2])],
+            b(),
+        )
+    };
+    let by_bob = amust(c.store.propose(&c.bob, vec![good()])).await;
+    ais_err(c.store.confirm(by_bob, &c.approver()), &Error::SelfApproval).await;
+
+    // 開いた衝突（種別を問わない）
+    amust(c.store.open_conflict(new_conflict(
+        ConflictTarget::Individual(x.clone()),
+        ConflictKind::SourceContradiction,
+    )))
+    .await;
+    let blocked = amust(c.store.propose(&c.alice, vec![good()])).await;
+    ais_err(
+        c.store.confirm(blocked, &c.approver()),
+        &Error::OpenConflict,
+    )
+    .await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(3));
+    assert!(amust(c.store.splits(None)).await.is_empty());
+}
+
+/// 元の個体を部分として残す: 残す行は取り下げない。接続は同じ提案で取り消すまで拒む（残す場合も）。
+/// 分解した後は、元の個体が主語・目的語の `AddFact` と、元の個体を指す `ClaimIdentity` を拒む（残した場合を除く）。
+#[allow(
+    clippy::too_many_lines,
+    reason = "拒否の種類ごとの試験を 1 か所で読めるようにする"
+)]
+async fn split_keeps_original_and_guards_later_writes<B: Backend>(c: &Ctx<B>) {
+    // 1. 元の個体を残す
+    let x = c.ind("A", "tanaka");
+    let (p1, z) = (c.ind("A", "t1"), c.ind("B", "tanaka"));
+    let f1 = c.fact(&x, "name", "田中", "p.1").await;
+    let f2 = c.fact(&x, "age", "40", "p.2").await;
+    let f3 = c.fact(&x, "role", "PM", "p.3").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(f1.clone()),
+        Candidate::AddFact(f2.clone()),
+        Candidate::AddFact(f3.clone()),
+    ])
+    .await; // v1
+    c.propose_confirm(vec![Candidate::ClaimIdentity {
+        a: x.clone(),
+        b: z.clone(),
+        basis: stmt("議事録に同一人物とある"),
+    }])
+    .await; // v2
+    let link_id = amust(c.store.links(active(), None)).await[0].id;
+    let split = || {
+        Candidate::Split(SplitSpec {
+            individual: x.clone(),
+            parts: vec![
+                SplitPart {
+                    id: x.clone(),
+                    facts: vec![f1.key()],
+                },
+                SplitPart {
+                    id: p1.clone(),
+                    facts: vec![f2.key(), f3.key()],
+                },
+            ],
+            basis: stmt("役職の行が別人のものだった"),
+        })
+    };
+    // 残す場合にも、有効な接続があれば拒む
+    let id = amust(c.store.propose(&c.alice, vec![split()])).await;
+    ais_err(
+        c.store.confirm(id, &c.approver()),
+        &Error::SplitHasLinks(vec![link_id]),
+    )
+    .await;
+    assert_eq!(amust(c.store.version()).await, VersionNo(2));
+    // 同じ提案で取り消して、同じ根拠で付け直すのは拒む（部分として残す元の個体にも、新しい部分にも）
+    for part in [x.clone(), p1.clone()] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![
+                split(),
+                Candidate::RevokeIdentity {
+                    link: link_id,
+                    basis: stmt("分解するので元の根拠は当たらない"),
+                },
+                Candidate::ClaimIdentity {
+                    a: z.clone(),
+                    b: part.clone(),
+                    basis: stmt("議事録に同一人物とある"),
+                },
+            ],
+        ))
+        .await;
+        ais_err(
+            c.store.confirm(id, &c.approver()),
+            &Error::SplitReusedBasis {
+                link: link_id,
+                part,
+            },
+        )
+        .await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(2));
+    // 同じ提案で取り消して、新しい根拠で付け直せば通る（取り消しと付け直しが同じ版に入る）
+    c.propose_confirm(vec![
+        split(),
+        Candidate::RevokeIdentity {
+            link: link_id,
+            basis: stmt("分解するので元の根拠は当たらない"),
+        },
+        Candidate::ClaimIdentity {
+            a: z.clone(),
+            b: x.clone(),
+            basis: stmt("分解後の記録で改めて同一と確認"),
+        },
+    ])
+    .await; // v3
+    assert_eq!(amust(c.store.links(active(), None)).await.len(), 1);
+    let link_id = amust(c.store.links(active(), None)).await[0].id;
+    c.propose_confirm(vec![Candidate::RevokeIdentity {
+        link: link_id,
+        basis: stmt("改めて取り消す"),
+    }])
+    .await; // v4
+    let kept = amust(c.store.facts(
+        &FactQuery {
+            subject: Some(x.iri()),
+            predicate: None,
+        },
+        None,
+    ))
+    .await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].introduced, VersionNo(1));
+    assert_eq!(kept[0].retracted, None);
+    assert_eq!(amust(c.store.links(active(), None)).await.len(), 0); // v4 で取り消した
+    let recs = amust(c.store.splits(None)).await;
+    assert_eq!(recs[0].parts, vec![(x.clone(), 1), (p1.clone(), 2)]);
+    // 残した個体への書き込みと、後の提案での付け直しは通る（同じ根拠でも、後の提案は新しい根拠として扱う）
+    c.propose_confirm(vec![
+        Candidate::AddFact(c.fact(&x, "email", "t@example.com", "p.4").await),
+        Candidate::ClaimIdentity {
+            a: x.clone(),
+            b: z.clone(),
+            basis: stmt("議事録に同一人物とある"),
+        },
+    ])
+    .await; // v5
+
+    // 2. 全部を新しい個体へ移す: 元の個体への書き込みを、部分の IRI つきで拒む
+    let w = c.ind("A", "suzuki");
+    let (q1, q2, y, v) = (
+        c.ind("A", "s1"),
+        c.ind("A", "s2"),
+        c.ind("A", "boss"),
+        c.ind("A", "v"),
+    );
+    let g1 = c.fact(&w, "name", "鈴木", "p.1").await;
+    let g2 = c.fact(&w, "age", "30", "p.2").await;
+    let up = obj_fact(c.src("r2", "p.3").await, &y, "boss", &w);
+    c.propose_confirm(vec![
+        Candidate::AddFact(g1.clone()),
+        Candidate::AddFact(g2.clone()),
+        Candidate::AddFact(up.clone()),
+    ])
+    .await; // v6
+    c.propose_confirm(vec![Candidate::Split(SplitSpec {
+        individual: w.clone(),
+        parts: vec![
+            SplitPart {
+                id: q1.clone(),
+                facts: vec![g1.key()],
+            },
+            SplitPart {
+                id: q2.clone(),
+                facts: vec![g2.key(), up.key()],
+            },
+        ],
+        basis: stmt("同姓の別人が混ざっていた"),
+    })])
+    .await; // v7
+    let want = Error::SplitIndividual {
+        individual: w.clone(),
+        parts: vec![q1.clone(), q2.clone()],
+    };
+    for cand in [
+        Candidate::AddFact(c.fact(&w, "email", "s@example.com", "p.4").await), // 主語の位置
+        Candidate::AddFact(obj_fact(c.src("r1", "p.6").await, &v, "boss", &w)), // 目的語の位置
+        Candidate::ChangeType(TypeChange {
+            // 型の定義の add も、分解された個体を目的語にしたものは拒む（型の事実の主語は型の IRI）
+            type_id: tid("urn:test:type:ref"),
+            add: vec![Fact::new(
+                tid("urn:test:type:ref").iri(),
+                iri("urn:test:refersTo"),
+                Term::Iri(w.iri()),
+                c.src("r1", "p.7").await,
+            )],
+            retract: vec![],
+            basis: c.src("r1", "p.7").await,
+        }),
+        Candidate::ClaimIdentity {
+            a: w.clone(),
+            b: v.clone(),
+            basis: stmt("同一人物"),
+        },
+        Candidate::ClaimIdentity {
+            a: v.clone(),
+            b: w.clone(),
+            basis: stmt("同一人物"),
+        },
+    ] {
+        let id = amust(c.store.propose(&c.alice, vec![cand])).await;
+        ais_err(c.store.confirm(id, &c.approver()), &want).await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(7));
+    // 部分の個体には、通常どおり書ける
+    c.propose_confirm(vec![Candidate::AddFact(
+        c.fact(&q1, "email", "s@example.com", "p.4").await,
+    )])
+    .await;
+}
+
+/// 契約 10: 分解の確かめは `apply` の中で原子的に行い、破れていれば何も書かない。`Store` を通さずに確かめる。
+async fn split_is_atomic_at_apply<B: Backend>(c: &Ctx<B>) {
+    let x = c.ind("A", "tanaka");
+    let (p1, p2) = (c.ind("A", "t1"), c.ind("A", "t2"));
+    let f1 = c.fact(&x, "name", "田中", "p.1").await;
+    let f2 = c.fact(&x, "age", "40", "p.2").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(f1.clone()),
+        Candidate::AddFact(f2.clone()),
+    ])
+    .await; // v1
+    let id = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::AddFact(c.fact(&p1, "name", "田", "p.1").await)],
+    ))
+    .await;
+    let spec = SplitSpec {
+        individual: x.clone(),
+        parts: vec![
+            SplitPart {
+                id: p1.clone(),
+                facts: vec![f1.key()],
+            },
+            SplitPart {
+                id: p2.clone(),
+                facts: vec![f2.key()],
+            },
+        ],
+        basis: stmt("混ざっていた"),
+    };
+    let moved = |f: &Fact, to: &IndividualId| {
+        Fact::new(
+            to.iri(),
+            f.predicate().clone(),
+            f.object().clone(),
+            f.source().clone(),
+        )
+    };
+    let cs = |retract: Vec<&Fact>, adds: Vec<Fact>| ChangeSet {
+        proposal: id,
+        proposed_by: aid("alice"),
+        decided_by: aid("bob"),
+        at: 0,
+        kinds: vec![ChangeKind::Split],
+        add_facts: adds,
+        retract_facts: retract
+            .into_iter()
+            .map(|f| crate::backend::RetractFact {
+                key: f.key(),
+                basis: f.source().clone(),
+            })
+            .collect(),
+        claims: vec![],
+        revokes: vec![],
+        splits: vec![spec.clone()],
+        resolve_conflicts: vec![],
+        guards: vec![],
+    };
+    // f2 を取り下げていない: 元の個体に有効な行が残る → SplitIncomplete。1 件目の取り下げも書かれない
+    let err = c
+        .store
+        .backend()
+        .apply(cs(vec![&f1], vec![moved(&f1, &p1)]), VersionNo(1))
+        .await
+        .err();
+    assert_eq!(err, Some(BackendError::SplitIncomplete(vec![f2.key()])));
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert_eq!(c.all_facts(None).await, 2);
+    // 途中まで書かれていない: x の行は f1・f2 のまま有効で、p1 に行は無い
+    let live = |who: IndividualId| async move {
+        amust(c.store.facts(
+            &FactQuery {
+                subject: Some(who.iri()),
+                predicate: None,
+            },
+            None,
+        ))
+        .await
+    };
+    let xs = live(x.clone()).await;
+    assert_eq!(xs.len(), 2);
+    assert!(xs.iter().all(|r| r.retracted.is_none()));
+    assert!(live(p1.clone()).await.is_empty());
+    assert!(amust(c.store.splits(None)).await.is_empty());
+    assert_eq!(amust(c.store.proposals(ProposalState::Open)).await.len(), 1);
+    // 部分が新しくない
+    let seen = amust(c.store.propose(
+        &c.alice,
+        vec![Candidate::AddFact(c.fact(&p2, "name", "既存", "p.8").await)],
+    ))
+    .await;
+    c.store
+        .confirm(seen, &c.approver())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        c.store
+            .backend()
+            .apply(
+                cs(vec![&f1, &f2], vec![moved(&f1, &p1), moved(&f2, &p2)]),
+                VersionNo(2)
+            )
+            .await
+            .err(),
+        Some(BackendError::PartExists(p2.clone()))
+    );
+    assert_eq!(c.all_facts(None).await, 3);
+    assert_eq!(amust(c.store.version()).await, VersionNo(2)); // 版も変わっていない
+    assert_eq!(live(x.clone()).await.len(), 2);
+    assert!(live(p1.clone()).await.is_empty());
+    assert!(amust(c.store.splits(None)).await.is_empty());
+    // 揃っていれば、1 つの版で取り下げ・足し直し・系譜が一緒に入る
+    let spec2 = SplitSpec {
+        parts: vec![
+            spec.parts[0].clone(),
+            SplitPart {
+                id: c.ind("A", "t3"),
+                facts: vec![f2.key()],
+            },
+        ],
+        ..spec.clone()
+    };
+    let mut ok = cs(
+        vec![&f1, &f2],
+        vec![moved(&f1, &p1), moved(&f2, &c.ind("A", "t3"))],
+    );
+    ok.splits = vec![spec2];
+    let applied = must(c.store.backend().apply(ok, VersionNo(2)).await);
+    assert_eq!(applied.change.version, VersionNo(3));
+    assert_eq!(amust(c.store.splits(None)).await.len(), 1);
+    assert_eq!(c.all_facts(None).await, 3);
+}
+
+/// 同じ提案の中の候補どうし: 元の個体を残さない分解と、その個体を指す ClaimIdentity は一緒に通さない。
+/// 分解どうしが同じ部分・同じ元の個体を使う形も拒む（個体が黙って一つにまとまるため）。
+async fn split_candidates_in_one_proposal<B: Backend>(c: &Ctx<B>) {
+    let (x, y, z) = (c.ind("A", "tx"), c.ind("A", "ty"), c.ind("A", "tz"));
+    let (p1, p2, p3) = (c.ind("A", "p1"), c.ind("A", "p2"), c.ind("A", "p3"));
+    let fa = c.fact(&x, "name", "x1", "p.1").await;
+    let fb = c.fact(&x, "age", "x2", "p.2").await;
+    let fc = c.fact(&y, "name", "y1", "p.3").await;
+    let fd = c.fact(&y, "age", "y2", "p.4").await;
+    c.propose_confirm(vec![
+        Candidate::AddFact(fa.clone()),
+        Candidate::AddFact(fb.clone()),
+        Candidate::AddFact(fc.clone()),
+        Candidate::AddFact(fd.clone()),
+    ])
+    .await; // v1
+    let part = |id: &IndividualId, f: &Fact| SplitPart {
+        id: id.clone(),
+        facts: vec![f.key()],
+    };
+    let split = |who: &IndividualId, parts: Vec<SplitPart>| {
+        Candidate::Split(SplitSpec {
+            individual: who.clone(),
+            parts,
+            basis: stmt("混ざっている"),
+        })
+    };
+    // (a) 同じ提案の ClaimIdentity が、分解される個体を指す（どちらの向きも）→ SplitIndividual、部分の IRI つき
+    let want = Error::SplitIndividual {
+        individual: x.clone(),
+        parts: vec![p1.clone(), p2.clone()],
+    };
+    for (a, b) in [(x.clone(), z.clone()), (p1.clone(), x.clone())] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![
+                split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+                Candidate::ClaimIdentity {
+                    a,
+                    b,
+                    basis: stmt("同一人物"),
+                },
+            ],
+        ))
+        .await;
+        ais_err(c.store.confirm(id, &c.approver()), &want).await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert!(amust(c.store.splits(None)).await.is_empty());
+    // (b) 分解どうしが同じ部分を使う / 同じ元の個体を 2 回 / 部分が別の分解の元の個体
+    let bad = [
+        vec![
+            split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+            split(&y, vec![part(&p1, &fc), part(&p3, &fd)]),
+        ],
+        vec![
+            split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+            split(&x, vec![part(&p1, &fa), part(&p3, &fb)]),
+        ],
+        vec![
+            split(&x, vec![part(&y, &fa), part(&p2, &fb)]),
+            split(&y, vec![part(&p1, &fc), part(&p3, &fd)]),
+        ],
+    ];
+    for cands in bad {
+        let r = c.store.propose(&c.alice, cands).await;
+        assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    // 重ならない分解は、1 つの提案に並べて通る
+    c.propose_confirm(vec![
+        split(&x, vec![part(&p1, &fa), part(&p2, &fb)]),
+        split(
+            &y,
+            vec![part(&c.ind("A", "q1"), &fc), part(&c.ind("A", "q2"), &fd)],
+        ),
+    ])
+    .await;
+    assert_eq!(amust(c.store.splits(None)).await.len(), 2);
+}
+
+/// 部分の個体は、主語の位置に出たことが無くても、目的語の位置・接続の端に出たことがあれば新しくない。
+async fn split_part_seen_only_as_object_or_link_end<B: Backend>(c: &Ctx<B>) {
+    let x = c.ind("A", "tanaka");
+    let (as_obj, as_end, free, boss, z) = (
+        c.ind("A", "o1"),
+        c.ind("A", "e1"),
+        c.ind("A", "free"),
+        c.ind("A", "boss"),
+        c.ind("B", "tanaka"),
+    );
+    let f1 = c.fact(&x, "name", "田中", "p.1").await;
+    let f2 = c.fact(&x, "age", "40", "p.2").await;
+    // as_obj は目的語の位置にだけ出る。as_end は接続の端にだけ出る
+    c.propose_confirm(vec![
+        Candidate::AddFact(f1.clone()),
+        Candidate::AddFact(f2.clone()),
+        Candidate::AddFact(obj_fact(c.src("r1", "p.6").await, &boss, "boss", &as_obj)),
+        Candidate::ClaimIdentity {
+            a: as_end.clone(),
+            b: z,
+            basis: stmt("同一人物"),
+        },
+    ])
+    .await; // v1
+    for seen in [&as_obj, &as_end] {
+        let id = amust(c.store.propose(
+            &c.alice,
+            vec![Candidate::Split(SplitSpec {
+                individual: x.clone(),
+                parts: vec![
+                    SplitPart {
+                        id: seen.clone(),
+                        facts: vec![f1.key()],
+                    },
+                    SplitPart {
+                        id: free.clone(),
+                        facts: vec![f2.key()],
+                    },
+                ],
+                basis: stmt("混ざっていた"),
+            })],
+        ))
+        .await;
+        ais_err(
+            c.store.confirm(id, &c.approver()),
+            &Error::PartExists(seen.clone()),
+        )
+        .await;
+    }
+    assert_eq!(amust(c.store.version()).await, VersionNo(1));
+    assert!(amust(c.store.splits(None)).await.is_empty());
 }

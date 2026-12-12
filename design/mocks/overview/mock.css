@@ -1,0 +1,126 @@
+/*
+ * 画面の全体図と遷移のモックの部品。
+ * 共通の部品は案件ダッシュボードの mock.css をそのまま読み、この図で足す部品だけをここに書く。
+ * 参照するのは tokens.css の役割の層と部品の層だけ（--p-* の素の値は参照しない）。
+ */
+@import url("../dashboard/mock.css");
+
+/* ---------- 全体図 ---------- */
+
+.map-wrap { overflow-x: auto; }
+.map { display: block; width: 100%; min-width: 1080px; height: auto; font-family: var(--font-sans); }
+.map text { fill: var(--color-text-default); font-size: var(--text-small); }
+.map .zone { fill: var(--color-bg-subtle); stroke: var(--color-border-default); stroke-width: 1; }
+.map .zone--proposed { fill: var(--color-bg-surface); stroke: var(--color-accent-fill); stroke-dasharray: 6 4; }
+.map .zone--confirmed { fill: var(--color-bg-surface); stroke: var(--color-success-fill); }
+.map .zone--publish { fill: var(--color-bg-surface); stroke: var(--color-border-strong); }
+.map .zone--cross { fill: var(--color-bg-subtle); stroke: var(--color-border-default); }
+.map .zone-label { font-size: var(--text-caption); font-weight: var(--font-weight-bold); fill: var(--color-text-muted); letter-spacing: 0.02em; }
+.map .zone-label--proposed { fill: var(--color-accent-text); }
+.map .zone-label--confirmed { fill: var(--color-success-text); }
+.map .zone-sub { font-size: var(--text-caption); fill: var(--color-text-muted); }
+
+.map .node rect { fill: var(--color-bg-surface); stroke: var(--color-border-strong); stroke-width: 1; }
+.map .node--build rect { stroke: var(--color-accent-fill); stroke-width: 2; }
+.map .node--later rect { fill: var(--color-bg-subtle); stroke: var(--color-border-strong); stroke-dasharray: 4 3; }
+.map .node--later text { fill: var(--color-text-muted); }
+.map .node--open rect { stroke: var(--color-warning-fill); stroke-dasharray: 4 3; }
+.map .node--gate rect { fill: var(--color-accent-bg); stroke: var(--color-accent-fill); stroke-width: 2; }
+.map .node--source rect { fill: var(--color-bg-surface); stroke: var(--color-accent-fill); stroke-dasharray: 2 3; }
+.map .node--cross rect { fill: var(--color-bg-surface); stroke: var(--color-text-muted); }
+.map .node__name { font-size: var(--text-body); font-weight: var(--font-weight-bold); }
+.map .node__tag { font-size: var(--text-caption); fill: var(--color-text-muted); }
+.map .node__tag--build { fill: var(--color-accent-text); font-weight: var(--font-weight-bold); }
+.map .node__tag--open { fill: var(--color-warning-text); font-weight: var(--font-weight-bold); }
+.map .node__icon { color: var(--color-text-muted); }
+.map .node--build .node__icon, .map .node--gate .node__icon, .map .node--source .node__icon { color: var(--color-accent-text); }
+.map .node--open .node__icon { color: var(--color-warning-text); }
+.map a:hover rect { fill: var(--color-bg-hover); }
+.map a:focus-visible { outline: none; }
+.map a:focus-visible rect { stroke: var(--color-focus-ring); stroke-width: 3; }
+
+.map .edge { fill: none; stroke: var(--color-text-muted); stroke-width: 1.5; }
+.map .edge--main { stroke: var(--color-accent-fill); stroke-width: 2.25; }
+.map .edge--trace { stroke: var(--color-accent-fill); stroke-dasharray: 2 4; stroke-width: 1.75; stroke-linecap: round; }
+.map .edge--later { stroke: var(--color-border-strong); stroke-dasharray: 6 4; }
+.map .edge--publish { stroke: var(--color-text-default); stroke-width: 1.75; }
+.map .edge--zone-out { stroke: var(--color-success-fill); stroke-width: 4; stroke-linecap: round; } /* 矢印 4・5 の起点。確定層の帯の右端（帯全体から出ることを示す） */
+.map .arrow { fill: var(--color-text-muted); }
+.map .arrow--main { fill: var(--color-accent-fill); }
+.map .arrow--publish { fill: var(--color-text-default); }
+.map .arrow--later { fill: var(--color-border-strong); }
+.map .arrow--trace { fill: var(--color-accent-fill); }
+.map .edge--open { stroke: var(--color-warning-fill); stroke-width: 1.75; stroke-dasharray: 5 4; }
+.map .arrow--open { fill: var(--color-warning-fill); }
+.map .elabel--open text { fill: var(--color-warning-text); font-weight: var(--font-weight-bold); }
+.map .elabel rect { fill: var(--color-bg-surface); }
+.map .elabel text { font-size: var(--text-caption); fill: var(--color-text-muted); }
+.map .num-badge circle { fill: var(--color-accent-fill); }
+.map .num-badge text { fill: var(--color-text-on-fill); font-size: var(--text-caption); font-weight: var(--font-weight-bold); }
+.map .block line { stroke: var(--color-danger-fill); stroke-width: 2.25; }
+.map .block text { fill: var(--color-danger-text); font-size: var(--text-caption); font-weight: var(--font-weight-bold); }
+
+/* ---------- 凡例 ---------- */
+
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-inline-sm) var(--space-inline-lg); padding: var(--space-inline-md) var(--space-inline-lg); border-top: var(--stroke-hairline) solid var(--color-border-default); font-size: var(--text-small); color: var(--color-text-muted); }
+.legend__item { display: inline-flex; align-items: center; gap: var(--space-inline-sm); }
+.legend svg { flex: none; }
+.legend .sw-node { fill: var(--color-bg-surface); stroke: var(--color-border-strong); }
+.legend .sw-build { fill: var(--color-bg-surface); stroke: var(--color-accent-fill); stroke-width: 2; }
+.legend .sw-gate { fill: var(--color-accent-bg); stroke: var(--color-accent-fill); stroke-width: 2; }
+.legend .sw-later { fill: var(--color-bg-subtle); stroke: var(--color-border-strong); stroke-dasharray: 4 3; }
+.legend .sw-open { fill: var(--color-bg-surface); stroke: var(--color-warning-fill); stroke-dasharray: 4 3; }
+.legend .ln-main { stroke: var(--color-accent-fill); stroke-width: 2.25; }
+.legend .ln-trace { stroke: var(--color-accent-fill); stroke-width: 1.75; stroke-dasharray: 2 4; stroke-linecap: round; }
+.legend .ln-nav { stroke: var(--color-text-muted); stroke-width: 1.5; }
+.legend .ln-publish { stroke: var(--color-text-default); stroke-width: 1.75; }
+.legend .ln-later { stroke: var(--color-border-strong); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.legend .ln-block { stroke: var(--color-danger-fill); stroke-width: 2.25; }
+
+/* ---------- 下のリスト（画面の一覧・遷移の一覧・流れ） ---------- */
+
+.table .issue { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-muted); white-space: nowrap; }
+.phase {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+  font-size: var(--text-caption); font-weight: var(--font-weight-medium);
+  border-radius: var(--chip-radius); white-space: nowrap; border: var(--stroke-hairline) solid;
+}
+.phase--build { color: var(--color-accent-text); background: var(--color-accent-bg); border-color: var(--color-accent-border); }
+.phase--slice { color: var(--color-text-default); background: var(--color-bg-surface); border-color: var(--color-border-strong); }
+.phase--later { color: var(--color-text-muted); background: var(--color-bg-subtle); border-color: var(--color-border-default); border-style: dashed; }
+.phase--open { color: var(--color-warning-text); background: var(--color-warning-bg); border-color: var(--color-warning-border); border-style: dashed; }
+.phase--source { color: var(--color-text-muted); background: var(--color-bg-surface); border-color: var(--color-accent-border); border-style: dotted; }
+.phase--cross { color: var(--color-text-default); background: var(--color-bg-surface); border-color: var(--color-border-strong); border-radius: 999px; }
+.table .col-phase { width: 112px; }
+.table .col-issue { width: 120px; }
+.table .col-layer { width: 96px; white-space: nowrap; }
+
+.flow { display: grid; gap: 0; counter-reset: step; }
+.flow > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--space-inline-sm); padding: var(--space-inline-sm) 0; border-top: var(--stroke-hairline) solid var(--color-border-subtle); counter-increment: step; }
+.flow > li:first-child { border-top: 0; }
+.flow > li::before { content: counter(step); display: grid; place-items: center; width: 24px; height: 24px; font-size: var(--text-caption); font-weight: var(--font-weight-bold); color: var(--color-accent-text); background: var(--color-accent-bg); border: var(--stroke-hairline) solid var(--color-accent-border); border-radius: var(--radius-pill); font-variant-numeric: tabular-nums; }
+.flow b { font-weight: var(--font-weight-bold); }
+.flow .muted { color: var(--color-text-muted); font-size: var(--text-small); }
+
+.callouts { display: grid; gap: var(--space-inline-xs); font-size: var(--text-small); }
+.callouts li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-inline-sm); }
+.callouts li > span:first-child { display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: var(--font-weight-bold); color: var(--color-text-on-fill); background: var(--color-accent-fill); font-variant-numeric: tabular-nums; }
+
+
+.flow--cols { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-inline-lg); }
+.flow--cols > li { border-top: 0; grid-template-columns: 28px minmax(0, 1fr); }
+@media (max-width: 1100px) { .flow--cols { grid-template-columns: minmax(0, 1fr); gap: 0; } .flow--cols > li { border-top: var(--stroke-hairline) solid var(--color-border-subtle); } }
+.table .col-no { width: 56px; }
+.legend .sw-source { fill: var(--color-bg-surface); stroke: var(--color-accent-fill); stroke-dasharray: 2 3; }
+.legend .sw-cross { fill: var(--color-bg-surface); stroke: var(--color-text-muted); }
+.legend .ln-open { stroke: var(--color-warning-fill); stroke-width: 1.75; stroke-dasharray: 5 4; }
+
+/* 共通の枠: 撮った見本と注記 */
+.frame-shots { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-stack-md); align-items: start; }
+.frame-shots figure { margin: 0; min-width: 0; display: grid; gap: var(--space-inline-xs); }
+.frame-shots img { display: block; width: 100%; height: auto; border: var(--stroke-hairline) solid var(--color-border-strong); border-radius: var(--radius-control); }
+.frame-shots figcaption { font-size: var(--text-small); color: var(--color-text-muted); }
+.frame-shots__side { display: grid; gap: var(--space-stack-md); }
+.callouts--frame { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-stack-lg); row-gap: var(--space-inline-sm); margin-top: var(--space-stack-md); }
+@media (max-width: 900px) { .frame-shots, .callouts--frame { grid-template-columns: minmax(0, 1fr); } }
+.map-wrap:focus-visible { outline: var(--focus-width) solid var(--color-focus-ring); }
