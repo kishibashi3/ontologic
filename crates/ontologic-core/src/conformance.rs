@@ -2769,6 +2769,15 @@ async fn type_split_rejects_invalid_or_incomplete_changes<B: Backend>(c: &Ctx<B>
         Err(BackendError::SplitIncomplete(keys)) if keys == vec![f1.key()]
     ));
     cs.add_facts[0] = iri_fact(&src, &left, TYPE, &iri(CLASS));
+    let mut duplicate = cs.clone();
+    duplicate.type_splits[0].parts[0].facts.push(f2.key());
+    assert!(matches!(
+        c.store.backend().apply(duplicate, before).await,
+        Err(BackendError::InvalidTypeSplit)
+    ));
+    assert_eq!(amust(c.store.version()).await, before);
+    assert_eq!(amust(c.store.export_history(NQuads)).await, initial);
+
     let mut relative = cs.clone();
     relative.type_splits[0].parts[0].id = iri("relative");
     relative.add_facts[0] = iri_fact(&src, &iri("relative"), TYPE, &iri(CLASS));
