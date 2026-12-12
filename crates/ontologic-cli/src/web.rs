@@ -10,19 +10,45 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use ontologic_core::{Error, Store, backend::ConflictStatus, model::RecordId};
+use ontologic_core::{Error, OxigraphBackend, Store, backend::ConflictStatus, model::RecordId};
 
 use tokio::net::TcpListener;
 
 use crate::{dashboard, records};
 
 mod resolution;
+mod review;
 
 const DASHBOARD: &str = include_str!("../web/index.html");
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/dashboard.js"));
 
 pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
     let store_path = std::env::current_dir()?.join(".ontologic/vocabulary");
+    let app = Router::new()
+        .route("/", get(|| async { Html(DASHBOARD) }))
+        .route(
+            "/dashboard.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    SCRIPT,
+                )
+            }),
+        )
+        .route("/resolve", get(resolution_queue))
+        .route("/api/dashboard", get(dashboard_data))
+        .route("/records/{id}", get(record))
+        .route("/api/record-search", post(record_search))
+        .with_state(store_path);
+    serve_local(app, open_browser)
+}
+
+pub(crate) fn serve_review(args: &[String]) -> io::Result<()> {
+    let app = review::router(args)?;
+    serve_local(app, false)
+}
+
+fn serve_local(app: Router, open_browser: bool) -> io::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -40,32 +66,16 @@ pub(crate) fn serve(open_browser: bool) -> io::Result<()> {
                 });
             }
 
-            let app = Router::new()
-                .route("/", get(|| async { Html(DASHBOARD) }))
-                .route(
-                    "/dashboard.js",
-                    get(|| async {
-                        (
-                            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                            SCRIPT,
-                        )
-                    }),
-                )
-                .route("/resolve", get(resolution_queue))
-                .route("/api/dashboard", get(dashboard_data))
-                .route("/records/{id}", get(record))
-                .route("/api/record-search", post(record_search))
-                .with_state(store_path)
-                .layer(middleware::from_fn(move |request: Request, next: Next| {
-                    let valid_host = valid_host(request.headers(), &authority);
-                    async move {
-                        if valid_host {
-                            next.run(request).await
-                        } else {
-                            StatusCode::FORBIDDEN.into_response()
-                        }
+            let app = app.layer(middleware::from_fn(move |request: Request, next: Next| {
+                let valid_host = valid_host(request.headers(), &authority);
+                async move {
+                    if valid_host {
+                        next.run(request).await
+                    } else {
+                        StatusCode::FORBIDDEN.into_response()
                     }
-                }));
+                }
+            }));
             axum::serve(listener, app).await
         })
 }
@@ -137,7 +147,14 @@ async fn record(State(path): State<PathBuf>, Path(id): Path<String>) -> Result<R
         return Err(StatusCode::NOT_FOUND.into_response());
     }
     let store = Store::open(path).map_err(open_error)?;
-    let record = store.record(&id).await.map_err(|error| match error {
+    record_download(&store, &id).await
+}
+
+async fn record_download(
+    store: &Store<OxigraphBackend>,
+    id: &RecordId,
+) -> Result<Response, Response> {
+    let record = store.record(id).await.map_err(|error| match error {
         Error::NotFound(_) => StatusCode::NOT_FOUND.into_response(),
         error => read_error_response(error),
     })?;
@@ -179,6 +196,32 @@ fn open_error(error: Error) -> Response {
 fn read_error_response(error: impl std::fmt::Display) -> Response {
     eprintln!("案件のデータを読み出せませんでした。({error})");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+fn source_link(source: &ontologic_core::model::Source) -> String {
+    use std::fmt::Write as _;
+
+    let id = source.record().as_str();
+    let mut path = String::new();
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
+            path.push(char::from(byte));
+        } else {
+            let _ = write!(path, "%{byte:02X}");
+        }
+    }
+    format!(
+        "<a href=\"/records/{path}\">{} · {}</a>",
+        escape(id),
+        escape(source.location().as_str())
+    )
+}
+
+fn escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]

@@ -2,10 +2,12 @@ use std::fmt::Write as _;
 
 use ontologic_core::{
     backend::{Conflict, ConflictKind, ConflictTarget},
-    model::{Basis, Candidate, Fact, IndividualId, Literal, Source, Term},
+    model::{Basis, Candidate, Fact, IndividualId, Literal, Term},
 };
 
 use time::OffsetDateTime;
+
+use super::{escape, source_link as source};
 
 const PAGE: &str = include_str!("../../web/resolution.html");
 
@@ -187,30 +189,6 @@ fn basis(entry: &Basis) -> String {
         Basis::Statement(statement) => escape(statement),
         Basis::Source(entry) => source(entry),
     }
-}
-
-fn source(source: &Source) -> String {
-    let id = source.record().as_str();
-    let mut path = String::new();
-    for byte in id.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
-            path.push(char::from(byte));
-        } else {
-            let _ = write!(path, "%{byte:02X}");
-        }
-    }
-    format!(
-        "<a href=\"/records/{path}\">{} · {}</a>",
-        escape(id),
-        escape(source.location().as_str())
-    )
-}
-
-fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 #[cfg(test)]

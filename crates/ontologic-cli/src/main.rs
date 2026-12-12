@@ -29,6 +29,17 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some((command, rest)) = args.split_first()
+        && command == "review"
+    {
+        return match web::serve_review(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ontologic: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args == ["--version"] {
         println!("ontologic {}", ontologic_core::version());
         return ExitCode::SUCCESS;
